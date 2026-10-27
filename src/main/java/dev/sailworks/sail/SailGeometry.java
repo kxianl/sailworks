@@ -72,7 +72,7 @@ public final class SailGeometry {
      * Andrew's monotone chain. Returns the hull counter-clockwise with the
      * leftmost-lowest point first and no repeated closing point.
      */
-    static List<Point2> convexHull(List<Point2> points) {
+    public static List<Point2> convexHull(List<Point2> points) {
         List<Point2> sorted = new ArrayList<>(points);
         sorted.sort(Comparator.comparingDouble(Point2::x).thenComparingDouble(Point2::y));
         if (sorted.size() < 3) {
