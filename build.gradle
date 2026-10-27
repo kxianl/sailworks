@@ -52,6 +52,10 @@ dependencies {
     // release jars are fetched by scripts/fetch-deps.sh and exposed here for
     // compilation only. At runtime FML loads them from runs/*/mods, together
     // with the jars nested inside them (Flywheel, Ponder, Registrate, Veil...).
+    // libs/mods holds the release jars themselves (Create, Sable, the bundled
+    // Aeronautics jar); libs/compile holds the jars nested inside them, which
+    // are not visible to javac unless listed separately.
+    compileOnly fileTree(dir: 'libs/mods', include: '*.jar')
     compileOnly fileTree(dir: 'libs/compile', include: '*.jar')
 }
 

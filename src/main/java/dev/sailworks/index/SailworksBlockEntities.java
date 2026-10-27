@@ -17,12 +17,20 @@ public final class SailworksBlockEntities {
      * The supplier is deferred, so reading {@code SAIL_CONTROLLER.get()} inside
      * it is safe: it only runs when a block entity is instantiated, after the
      * type has been registered.
+     *
+     * <p>The factory body lives in a method rather than the field initialiser:
+     * javac rejects a simple-name reference to a field inside that field's own
+     * initialiser even when it is wrapped in a lambda.
      */
     public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<SailControllerBlockEntity>> SAIL_CONTROLLER =
-            BLOCK_ENTITIES.register("sail_controller", () -> BlockEntityType.Builder
-                    .of((pos, state) -> new SailControllerBlockEntity(SAIL_CONTROLLER.get(), pos, state),
-                            SailworksBlocks.SAIL_CONTROLLER.get())
-                    .build(null));
+            BLOCK_ENTITIES.register("sail_controller", SailworksBlockEntities::createControllerType);
+
+    private static BlockEntityType<SailControllerBlockEntity> createControllerType() {
+        return BlockEntityType.Builder
+                .of((pos, state) -> new SailControllerBlockEntity(SAIL_CONTROLLER.get(), pos, state),
+                        SailworksBlocks.SAIL_CONTROLLER.get())
+                .build(null);
+    }
 
     public static void register(IEventBus bus) {
         BLOCK_ENTITIES.register(bus);

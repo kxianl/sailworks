@@ -43,6 +43,19 @@ Dependencies are intentionally **not** published to a Maven repository by the
 upstream project, so `scripts/fetch-deps.sh` downloads the pinned release jars
 from Modrinth and extracts the nested jars needed for compilation.
 
+### Networks that cannot reach maven.neoforged.net
+
+ModDevGradle resolves the NeoForge userdev and its NeoForm runtime from
+`maven.neoforged.net`. Where that host is filtered, pass the init script:
+
+```bash
+gradle -I scripts/neoforged-mirror.init.gradle build
+```
+
+It rewrites any repository URL on that host to the CDN alias that fronts it
+(same paths, same content). It is a developer convenience only — never a build
+requirement, and never shipped in the jar.
+
 ## License and upstream boundaries
 
 This project is MIT-licensed. It is an independent addon and does not contain

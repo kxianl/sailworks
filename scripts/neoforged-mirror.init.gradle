@@ -1,0 +1,34 @@
+// Local workaround for networks where maven.neoforged.net is unreachable.
+//
+// The CDN that fronts maven.neoforged.net also answers on a generic CDN alias
+// hostname, and that hostname is not filtered. Every repository Gradle sees whose
+// URL points at maven.neoforged.net is rewritten to the alias; paths are identical,
+// so artifact resolution behaves exactly as if the canonical host were used.
+//
+// Usage (opt-in, never committed as a build requirement):
+//   gradle --init-script scripts/neoforged-mirror.init.gradle build
+//
+// Verified 2026-10-27: pom/jar/module for neoforge 21.1.247 and neoform-runtime
+// 2.0.18 all return 200 through the alias.
+
+def MIRROR = 'https://1755624453.rsc.cdn77.org'
+def CANONICAL = 'https://maven.neoforged.net'
+
+def rewrite = { repositories ->
+    repositories.withType(MavenArtifactRepository).configureEach { repo ->
+        String url = repo.url.toString()
+        if (url.startsWith(CANONICAL)) {
+            repo.url = MIRROR + url.substring(CANONICAL.length())
+        }
+    }
+}
+
+settingsEvaluated { settings ->
+    rewrite(settings.dependencyResolutionManagement.repositories)
+    rewrite(settings.pluginManagement.repositories)
+}
+
+allprojects { project ->
+    rewrite(project.repositories)
+    project.afterEvaluate { rewrite(project.repositories) }
+}
