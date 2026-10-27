@@ -1,0 +1,20 @@
+# Gradle / IDE
+.gradle/
+build/
+out/
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Dev run directories (worlds, logs, mods)
+runs/
+
+# Binaries fetched by scripts/fetch-deps.sh
+libs/mods/
+libs/compile/
+
+# OS
+Thumbs.db
+.DS_Store

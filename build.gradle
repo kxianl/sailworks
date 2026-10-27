@@ -1,0 +1,96 @@
+plugins {
+    id 'net.neoforged.moddev' version '2.0.140'
+}
+
+version = mod_version
+group = mod_group
+
+base {
+    archivesName = mod_id
+}
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+    withSourcesJar()
+}
+
+neoForge {
+    version = neoforge_version
+
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+
+    runs {
+        client {
+            client()
+            gameDirectory = file('runs/client')
+            programArguments.addAll '--username', 'Dev'
+        }
+        server {
+            server()
+            gameDirectory = file('runs/server')
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    // Upstream mods are deliberately not on any public Maven, so the pinned
+    // release jars are fetched by scripts/fetch-deps.sh and exposed here for
+    // compilation only. At runtime FML loads them from runs/*/mods, together
+    // with the jars nested inside them (Flywheel, Ponder, Registrate, Veil...).
+    compileOnly fileTree(dir: 'libs/compile', include: '*.jar')
+}
+
+def runModsDir = layout.projectDirectory.dir('libs/mods')
+def copyModsInto = { String gameDir ->
+    copy {
+        from runModsDir
+        include '*.jar'
+        into layout.projectDirectory.dir("${gameDir}/mods")
+    }
+}
+
+tasks.register('prepareRuns') {
+    doLast {
+        copyModsInto('runs/client')
+        copyModsInto('runs/server')
+    }
+}
+
+tasks.matching { it.name == 'runClient' || it.name == 'runServer' }.configureEach {
+    dependsOn 'prepareRuns'
+}
+
+processResources {
+    def props = [
+        mod_id                     : mod_id,
+        mod_name                   : mod_name,
+        mod_version                : mod_version,
+        mod_authors                : mod_authors,
+        mod_description            : mod_description,
+        minecraft_version_range    : minecraft_version_range,
+        neoforge_loader_version_range: neoforge_loader_version_range,
+        create_version_range       : create_version_range,
+        sable_version_range        : sable_version_range,
+        simulated_version_range    : simulated_version_range,
+        aeronautics_version_range  : aeronautics_version_range,
+    ]
+    inputs.properties props
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand props
+    }
+}

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "facing=down": { "model": "sailworks:block/sail_controller" },
+    "facing=up": { "model": "sailworks:block/sail_controller" },
+    "facing=north": { "model": "sailworks:block/sail_controller" },
+    "facing=south": { "model": "sailworks:block/sail_controller" },
+    "facing=west": { "model": "sailworks:block/sail_controller" },
+    "facing=east": { "model": "sailworks:block/sail_controller" }
+  }
+}

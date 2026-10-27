@@ -1,0 +1,33 @@
+package dev.sailworks.index;
+
+import dev.sailworks.Sailworks;
+import dev.sailworks.content.controller.SailControllerBlockEntity;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.level.block.entity.BlockEntityType;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.neoforge.registries.DeferredHolder;
+import net.neoforged.neoforge.registries.DeferredRegister;
+
+public final class SailworksBlockEntities {
+
+    public static final DeferredRegister<BlockEntityType<?>> BLOCK_ENTITIES =
+            DeferredRegister.create(Registries.BLOCK_ENTITY_TYPE, Sailworks.MOD_ID);
+
+    /**
+     * The supplier is deferred, so reading {@code SAIL_CONTROLLER.get()} inside
+     * it is safe: it only runs when a block entity is instantiated, after the
+     * type has been registered.
+     */
+    public static final DeferredHolder<BlockEntityType<?>, BlockEntityType<SailControllerBlockEntity>> SAIL_CONTROLLER =
+            BLOCK_ENTITIES.register("sail_controller", () -> BlockEntityType.Builder
+                    .of((pos, state) -> new SailControllerBlockEntity(SAIL_CONTROLLER.get(), pos, state),
+                            SailworksBlocks.SAIL_CONTROLLER.get())
+                    .build(null));
+
+    public static void register(IEventBus bus) {
+        BLOCK_ENTITIES.register(bus);
+    }
+
+    private SailworksBlockEntities() {
+    }
+}
