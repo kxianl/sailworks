@@ -6,8 +6,12 @@ import dev.sailworks.index.SailworksBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
+import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
 import net.minecraft.world.level.block.entity.BlockEntityType;
@@ -42,20 +46,42 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
     }
 
     /**
-     * M1 probe hook: shift-use queues one impulse with the given strength.
-     * This has no gameplay role and will be removed once the coordinate frame
-     * and force units are verified.
+     * Shift-use with an empty hand claims nearby sail anchors. The controller
+     * looks for anchors it does not own yet within {@code MAX_SPAN}, nearest
+     * first, and reports how many it holds and the enclosed area.
      */
     @Override
     public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                             BlockHitResult hitResult) {
-        if (!level.isClientSide && player.isShiftKeyDown()
+        if (player.isShiftKeyDown()
                 && level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller) {
-            controller.queueProbeImpulse(10.0);
-            player.displayClientMessage(Component.literal("Sailworks: probe impulse queued (10 N*s)"), true);
+            if (!level.isClientSide) {
+                int count = controller.bindAnchors();
+                player.displayClientMessage(Component.translatable("sailworks.message.anchors_bound",
+                        count, String.format("%.1f", controller.getSailArea())), true);
+            }
             return InteractionResult.SUCCESS;
         }
         return super.useWithoutItem(state, level, pos, player, hitResult);
+    }
+
+    /**
+     * M1 probe hook, kept out of the way on a stick: shift-use queues one impulse
+     * so the sub-level coordinate frame and force units can be checked in game.
+     * This has no gameplay role and goes away once thrust is calibrated.
+     */
+    @Override
+    public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
+                                           Player player, InteractionHand hand, BlockHitResult hitResult) {
+        if (stack.is(Items.STICK) && player.isShiftKeyDown()
+                && level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller) {
+            if (!level.isClientSide) {
+                controller.queueProbeImpulse(10.0);
+                player.displayClientMessage(Component.literal("Sailworks: probe impulse queued (10 N*s)"), true);
+            }
+            return ItemInteractionResult.SUCCESS;
+        }
+        return super.useItemOn(stack, state, level, pos, player, hand, hitResult);
     }
 
     @Override

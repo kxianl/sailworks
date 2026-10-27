@@ -1,5 +1,6 @@
 {
   "itemGroup.sailworks": "Sailworks",
   "block.sailworks.sail_controller": "Sail Controller",
-  "block.sailworks.sail_anchor": "Sail Anchor"
+  "block.sailworks.sail_anchor": "Sail Anchor",
+  "sailworks.message.anchors_bound": "Sail: %s anchors, %s blocks²"
 }

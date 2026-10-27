@@ -1,5 +1,6 @@
 {
   "itemGroup.sailworks": "帆工",
   "block.sailworks.sail_controller": "风帆控制器",
-  "block.sailworks.sail_anchor": "风帆支点"
+  "block.sailworks.sail_anchor": "风帆支点",
+  "sailworks.message.anchors_bound": "风帆：%s 个支点，%s 格²"
 }

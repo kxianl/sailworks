@@ -6,17 +6,30 @@ import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.sailworks.config.SailworksConfig;
+import dev.sailworks.index.SailworksBlocks;
+import dev.sailworks.sail.SailGeometry;
 import net.createmod.catnip.animation.LerpedFloat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3d;
 import org.slf4j.Logger;
+
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
 
 /**
  * Sail state owner.
@@ -55,6 +68,15 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     private double pendingProbeImpulse;
     private int probeLogTicks;
 
+    /** Confirmed anchor blocks, in plot coordinates. At most MAX_ANCHORS. */
+    private final List<BlockPos> anchors = new ArrayList<>();
+
+    /** Revalidation runs every second: anchors can be broken or unloaded away. */
+    private int anchorCheckCountdown;
+
+    /** Cached enclosed area in blocks squared; invalidated whenever anchors change. */
+    private double cachedArea;
+
     public SailControllerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
     }
@@ -70,6 +92,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (level.isClientSide) {
             clientUnfurl.tickChaser();
             return;
+        }
+
+        if (--anchorCheckCountdown <= 0) {
+            anchorCheckCountdown = 20;
+            revalidateAnchors();
         }
 
         float rpm = getSpeed();
@@ -104,6 +131,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     @Override
     protected void write(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         tag.putFloat("Unfurl", unfurl);
+        ListTag anchorTags = new ListTag();
+        for (BlockPos anchor : anchors) {
+            anchorTags.add(LongTag.valueOf(anchor.asLong()));
+        }
+        tag.put("Anchors", anchorTags);
         super.write(tag, registries, clientPacket);
     }
 
@@ -111,9 +143,160 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     protected void read(CompoundTag tag, HolderLookup.Provider registries, boolean clientPacket) {
         super.read(tag, registries, clientPacket);
         unfurl = Mth.clamp(tag.getFloat("Unfurl"), 0.0f, 1.0f);
+        anchors.clear();
+        ListTag anchorTags = tag.getList("Anchors", Tag.TAG_LONG);
+        for (int i = 0; i < anchorTags.size(); i++) {
+            anchors.add(BlockPos.of(((LongTag) anchorTags.get(i)).getAsLong()));
+        }
+        invalidateArea();
         if (clientPacket) {
             clientUnfurl.chase(unfurl, CLIENT_CHASE_SPEED, LerpedFloat.Chaser.EXP);
         }
+    }
+
+    // ---------------------------------------------------------------------
+    // Anchors
+    // ---------------------------------------------------------------------
+
+    /**
+     * Claims every unclaimed {@link SailworksBlocks#SAIL_ANCHOR} within
+     * {@link SailworksConfig#MAX_SPAN}, nearest first, up to
+     * {@link SailworksConfig#MAX_ANCHORS}. Existing anchors are kept.
+     *
+     * <p>Server only. The scan is a cube of {@code (2*span+1)^3} blocks, so it
+     * runs on a player action, never per tick.
+     *
+     * @return the number of anchors held after the scan
+     */
+    public int bindAnchors() {
+        if (level == null || level.isClientSide) {
+            return anchors.size();
+        }
+
+        int span = SailworksConfig.MAX_SPAN.get();
+        int maxAnchors = SailworksConfig.MAX_ANCHORS.get();
+        BlockPos origin = worldPosition;
+
+        List<BlockPos> candidates = new ArrayList<>();
+        for (BlockPos pos : BlockPos.betweenClosed(origin.offset(-span, -span, -span), origin.offset(span, span, span))) {
+            if (!level.isLoaded(pos) || pos.equals(origin)) {
+                continue;
+            }
+            if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get())) {
+                continue;
+            }
+            if (distSqr(origin, pos) > (double) span * span) {
+                continue;
+            }
+            if (anchors.contains(pos) || isClaimedByOther(pos)) {
+                continue;
+            }
+            candidates.add(pos.immutable());
+        }
+
+        candidates.sort(Comparator.comparingDouble(pos -> distSqr(origin, pos)));
+        for (BlockPos candidate : candidates) {
+            if (anchors.size() >= maxAnchors) {
+                break;
+            }
+            anchors.add(candidate);
+        }
+
+        invalidateArea();
+        setChanged();
+        sendData();
+        return anchors.size();
+    }
+
+    /** Drops anchors that no longer exist. Unloaded chunks are left alone. */
+    private void revalidateAnchors() {
+        if (anchors.isEmpty()) {
+            return;
+        }
+        boolean changed = anchors.removeIf(pos -> level.isLoaded(pos)
+                && !level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get()));
+        if (changed) {
+            invalidateArea();
+            setChanged();
+            sendData();
+        }
+    }
+
+    /** True when another controller already owns this anchor. */
+    private boolean isClaimedByOther(BlockPos anchorPos) {
+        if (!(level instanceof ServerLevel serverLevel)) {
+            return false;
+        }
+        int chunkRadius = (SailworksConfig.MAX_SPAN.get() + 15) / 16;
+        ChunkPos center = new ChunkPos(anchorPos);
+        for (int dx = -chunkRadius; dx <= chunkRadius; dx++) {
+            for (int dz = -chunkRadius; dz <= chunkRadius; dz++) {
+                LevelChunk chunk = serverLevel.getChunkSource().getChunkNow(center.x + dx, center.z + dz);
+                if (chunk == null) {
+                    continue;
+                }
+                for (BlockEntity blockEntity : chunk.getBlockEntities().values()) {
+                    if (blockEntity instanceof SailControllerBlockEntity other && other != this
+                            && other.anchors.contains(anchorPos)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void invalidateArea() {
+        cachedArea = -1.0;
+    }
+
+    public List<BlockPos> getAnchors() {
+        return List.copyOf(anchors);
+    }
+
+    /** Area of the anchor polygon in blocks squared, or 0 with fewer than 3 anchors. */
+    public double getSailArea() {
+        if (cachedArea >= 0.0) {
+            return cachedArea;
+        }
+        cachedArea = SailGeometry.enclosedArea(anchorCenters(), Vec3.atCenterOf(worldPosition), getSailNormal());
+        return cachedArea;
+    }
+
+    /** Unit normal of the sail plane; also the thrust direction. */
+    public Vec3 getSailNormal() {
+        Vec3 origin = Vec3.atCenterOf(worldPosition);
+        Vec3 axis = Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
+        return SailGeometry.planeNormal(axis, origin, anchorCentroid());
+    }
+
+    private List<Vec3> anchorCenters() {
+        List<Vec3> centers = new ArrayList<>(anchors.size());
+        for (BlockPos anchor : anchors) {
+            centers.add(Vec3.atCenterOf(anchor));
+        }
+        return centers;
+    }
+
+    private Vec3 anchorCentroid() {
+        if (anchors.isEmpty()) {
+            // No direction information: treat the facing itself as the sail plane
+            // normal so the frame stays well-defined before binding.
+            return Vec3.atCenterOf(worldPosition).add(Vec3.atLowerCornerOf(
+                    getBlockState().getValue(SailControllerBlock.FACING).getNormal()));
+        }
+        Vec3 sum = Vec3.ZERO;
+        for (BlockPos anchor : anchors) {
+            sum = sum.add(Vec3.atCenterOf(anchor));
+        }
+        return sum.scale(1.0 / anchors.size());
+    }
+
+    private static double distSqr(BlockPos a, BlockPos b) {
+        double dx = a.getX() - b.getX();
+        double dy = a.getY() - b.getY();
+        double dz = a.getZ() - b.getZ();
+        return dx * dx + dy * dy + dz * dz;
     }
 
     /** 0 = furled, 1 = fully spread. */
