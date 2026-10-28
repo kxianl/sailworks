@@ -32,11 +32,18 @@ Decoration comes first: the thrust is deliberately modest and configurable.
 # 1. Download the pinned runtime mods and unpack compile-time classes
 ./scripts/fetch-deps.sh
 
-# 2. Build
-./gradlew build
+# 2. Build (adds the mirror init script and uses the local Gradle)
+./scripts/dev-build.sh build
 
-# 3. Run a dev client (the script also copies the mods into runs/client/mods)
-./gradlew runClient
+# 3. Run a dev client (the build also copies the mods into runs/client/mods)
+./scripts/dev-build.sh runClient
+```
+
+In PowerShell, where `bash` may not be on `PATH`, the wrapper has a twin:
+
+```powershell
+.\scripts\dev-build.ps1 build
+.\scripts\dev-build.ps1 runClient
 ```
 
 Dependencies are intentionally **not** published to a Maven repository by the
