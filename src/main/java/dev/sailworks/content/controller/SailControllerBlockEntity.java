@@ -254,6 +254,25 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         return List.copyOf(anchors);
     }
 
+    /**
+     * Stress impact reported to Create. Create charges {@code impact * |RPM|},
+     * so the rotation that furls the sail also decides what it costs, and a
+     * larger sail costs proportionally more.
+     *
+     * <p>A controller with no sail bound still pays for one block worth:
+     * otherwise an unbound mast would be a free kinetic sink and could be used
+     * to park a network at zero load.
+     *
+     * <p>Called from the server network tick and, for the goggles overlay, from
+     * the client, where the SERVER config is not synced and the default applies.
+     */
+    @Override
+    public float calculateStressApplied() {
+        double area = getSailArea();
+        lastStressApplied = (float) (SailworksConfig.STRESS_IMPACT_PER_BLOCK_AREA.get() * Math.max(1.0, area));
+        return lastStressApplied;
+    }
+
     /** Area of the anchor polygon in blocks squared, or 0 with fewer than 3 anchors. */
     public double getSailArea() {
         if (cachedArea >= 0.0) {
@@ -327,9 +346,14 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
         if (SailworksConfig.PROBE_LOG_PHYSICS.get() && --probeLogTicks <= 0) {
             probeLogTicks = 20;
+            // The no-arg accessor is deprecated in Sable 2.0.4; the dest-form
+            // overload reuses one vector instead of allocating per log line.
+            Vector3d velocity = body.getLinearVelocity(new Vector3d());
             LOGGER.info("[sailworks/probe] blockPos={} subLevel={} velocity={} unfurl={} rpm={}",
-                    worldPosition, subLevel.getName(), body.getLinearVelocity(), unfurl, getSpeed());
+                    worldPosition, subLevel.getName(), velocity, unfurl, getSpeed());
         }
+
+        applySailThrust(body, dt);
 
         if (pendingProbeImpulse == 0.0) {
             return;
@@ -346,5 +370,42 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         body.applyImpulseAtPoint(impulse, point);
         LOGGER.info("[sailworks/probe] impulse={} point={} blockPos={}", impulse, point, worldPosition);
         pendingProbeImpulse = 0.0;
+    }
+
+    /**
+     * Pushes the sub-level along the sail normal.
+     *
+     * <p>Units: {@code thrustPerBlockArea} is newtons per block of enclosed area,
+     * so the force is {@code N} and the impulse handed to Sable is {@code N*s}
+     * ({@code force * dt}). The point of application is the controller, i.e. the
+     * sail pulls on its own mast, which keeps the torque sensible instead of
+     * pretending the whole hull is pushed at one spot.
+     *
+     * <p>Both the point and the direction are expressed in sub-level (plot)
+     * coordinates, the same frame {@link #worldPosition} lives in. The M1 probe
+     * exists to confirm that assumption in game; until it is confirmed, thrust
+     * stays behind {@link SailworksConfig#ENABLE_THRUST}.
+     */
+    private void applySailThrust(RigidBodyHandle body, double dt) {
+        if (!SailworksConfig.ENABLE_THRUST.get() || dt <= 0.0) {
+            return;
+        }
+
+        double area = getSailArea();
+        if (area <= 0.0) {
+            return;
+        }
+
+        double force = Math.min(SailworksConfig.THRUST_PER_BLOCK_AREA.get() * area * unfurl,
+                SailworksConfig.MAX_THRUST.get());
+        if (force <= 1.0e-6) {
+            return;
+        }
+
+        Vec3 normal = getSailNormal();
+        Vector3d impulse = new Vector3d(normal.x, normal.y, normal.z).mul(force * dt);
+        Vector3d point = new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5,
+                worldPosition.getZ() + 0.5);
+        body.applyImpulseAtPoint(impulse, point);
     }
 }

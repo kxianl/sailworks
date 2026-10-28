@@ -5,6 +5,7 @@ import dev.sailworks.index.SailworksBlockEntities;
 import dev.sailworks.index.SailworksBlocks;
 import dev.sailworks.index.SailworksCreativeTabs;
 import dev.sailworks.index.SailworksItems;
+import dev.sailworks.index.SailworksStress;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
@@ -24,6 +25,7 @@ public final class Sailworks {
         SailworksBlockEntities.register(modBus);
         SailworksItems.register(modBus);
         SailworksCreativeTabs.register(modBus);
+        SailworksStress.register(modBus);
 
         // Server-side gameplay settings. Rendering must never depend on these
         // without a client-side fallback, because SERVER configs are not synced.

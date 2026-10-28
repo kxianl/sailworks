@@ -24,6 +24,9 @@ public final class SailworksConfig {
 
     public static final ModConfigSpec.BooleanValue ENABLE_THRUST;
     public static final ModConfigSpec.DoubleValue THRUST_PER_BLOCK_AREA;
+    public static final ModConfigSpec.DoubleValue MAX_THRUST;
+
+    public static final ModConfigSpec.DoubleValue STRESS_IMPACT_PER_BLOCK_AREA;
 
     public static final ModConfigSpec.IntValue MAX_ANCHORS;
     public static final ModConfigSpec.IntValue MAX_SPAN;
@@ -54,6 +57,21 @@ public final class SailworksConfig {
                 .comment("Newtons per block of anchor-enclosed area at full unfurl.",
                         "Calibrate against Sable's mass units during M4; placeholder value only.")
                 .defineInRange("thrustPerBlockArea", 2.0, 0.0, 1000.0);
+        MAX_THRUST = builder
+                .comment("Hard cap on the force one sail may exert, in newtons.",
+                        "Keeps a very large or misconfigured anchor polygon from launching the sub-level.")
+                .defineInRange("maxThrust", 500.0, 0.0, 100000.0);
+        builder.pop();
+
+        builder.comment("Kinetic load").push("stress");
+        STRESS_IMPACT_PER_BLOCK_AREA = builder
+                .comment("Stress impact per block squared of anchor-enclosed area.",
+                        "Create charges a consumer impact * |RPM|, so this is the value at",
+                        "one block of sail at 1 RPM. A 12-block sail at 256 RPM costs",
+                        "12 * impact * 256 stress units; keep the default low.",
+                        "The controller always pays at least one block worth, even with",
+                        "no sail bound, so an idle mast is not free.")
+                .defineInRange("stressImpactPerBlockArea", 0.1, 0.0, 100.0);
         builder.pop();
 
         builder.comment("Anchor grouping limits").push("anchors");
