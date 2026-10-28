@@ -2,10 +2,18 @@
   "itemGroup.sailworks": "帆工",
   "block.sailworks.sail_controller": "风帆控制器",
   "block.sailworks.sail_anchor": "风帆支点",
-  "sailworks.message.anchors_bound": "风帆：%s 个支点，%s 格²",
+  "item.sailworks.sail_link": "帆索链接器",
+  "sailworks.tooltip.link_selected": "已选中支点：%s",
+  "sailworks.tooltip.link_usage": "先右键支点，再右键控制器",
+  "sailworks.message.link_selected": "帆索链接器：已选中 %s 个支点",
+  "sailworks.message.link_bound": "风帆：%s 个支点，%s 格²",
+  "sailworks.message.status": "风帆：%s 个支点，%s 格²",
+  "sailworks.message.unbound": "已清除风帆支点",
   "sailworks.goggles.sail": "风帆",
   "sailworks.goggles.unfurl": "张起：%s",
   "sailworks.goggles.anchors": "支点：%s",
   "sailworks.goggles.area": "帆面面积：%s 格²",
-  "sailworks.goggles.bind_hint": "潜行右键以绑定 %s 个或更多附近支点"
+  "sailworks.goggles.size": "尺寸：%s × %s 格",
+  "sailworks.goggles.degenerate": "支点共线：无法构成帆面",
+  "sailworks.goggles.bind_hint": "用帆索链接器绑定 %s 个以上支点"
 }

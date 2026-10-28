@@ -2,10 +2,18 @@
   "itemGroup.sailworks": "Sailworks",
   "block.sailworks.sail_controller": "Sail Controller",
   "block.sailworks.sail_anchor": "Sail Anchor",
-  "sailworks.message.anchors_bound": "Sail: %s anchors, %s blocks²",
+  "item.sailworks.sail_link": "Sail Link",
+  "sailworks.tooltip.link_selected": "Selected anchors: %s",
+  "sailworks.tooltip.link_usage": "Right-click anchors, then the controller",
+  "sailworks.message.link_selected": "Sail Link: %s anchor(s) selected",
+  "sailworks.message.link_bound": "Sail: %s anchors, %s blocks²",
+  "sailworks.message.status": "Sail: %s anchors, %s blocks²",
+  "sailworks.message.unbound": "Sail anchors cleared",
   "sailworks.goggles.sail": "Sail",
   "sailworks.goggles.unfurl": "Unfurl: %s",
   "sailworks.goggles.anchors": "Anchors: %s",
   "sailworks.goggles.area": "Sail area: %s blocks²",
-  "sailworks.goggles.bind_hint": "Shift-use to bind %s or more nearby anchors"
+  "sailworks.goggles.size": "Extent: %s × %s blocks",
+  "sailworks.goggles.degenerate": "Anchors are on one line: no sail",
+  "sailworks.goggles.bind_hint": "Use the Sail Link to bind %s+ anchors"
 }

@@ -78,19 +78,26 @@ any code or assets from Create: Aeronautics / Simulated.
 ## Using it in game
 
 1. Place one **Sail Controller** and at least three **Sail Anchors** within
-   `maxSpan` blocks of it (default 16).
-2. Shift-use the controller with an empty hand to bind the nearest anchors.
-   The chat line reports how many were claimed and the enclosed area; anchor
-   blocks can be broken later and are dropped automatically within a second.
+   `maxSpan` blocks of it (default 16). The controller's brass-fitted face is
+   the side the shaft connects to; the sail hangs off the rotation axis.
+2. Right-click each anchor with the **Sail Link** to add it to the selection
+   (the action bar counts them), then right-click the controller to bind the
+   selection to that sail. Shift-right-click the controller to clear it.
+   Anchors can be bound one sail at a time, and broken anchors drop out
+   automatically within a second.
 3. Feed rotation into either end of the controller's axis. Clockwise unfurls,
    counter-clockwise furls, no rotation holds. The sail costs
    `impact × |RPM|` stress, so a big sail at high speed is expensive.
 4. Right-click with any dye to colour the cloth.
-5. Wear Create's engineer's goggles to read unfurl, anchor count and area.
+5. Wear Create's engineer's goggles to read unfurl, anchor count, area and
+   extent. Plain right-click on the controller repeats the short version.
 
-The sail plane contains the controller's rotation axis and the direction to the
-anchor centroid; thrust acts along that plane's normal. Flipping the controller
-around (so it faces the opposite way) reverses the thrust direction.
+The sail plane is fitted through the anchors: it contains the controller's
+rotation axis and the direction the anchors spread along, so a symmetric square
+sail works as well as a lopsided one. The cloth outline is the anchors' convex
+hull in that plane, which is also the area that scales stress and thrust.
+Thrust acts along the plane's normal; flipping the controller around (so it
+faces the opposite way) reverses it.
 
 ## Checks
 
@@ -108,13 +115,17 @@ only to hand that classpath to the script.
 
 - M0/M1 skeleton, sub-level probe hook (shift-use with a stick on the
   controller queues one impulse; see `PROBE_LOG_PHYSICS`).
-- M2 anchor binding, convex-hull sail polygon, enclosed area.
+- M2 manual anchor binding with the sail link, convex-hull sail polygon,
+  enclosed area.
 - M3 kinetic furling: RPM magnitude sets the rate, sign selects furling or
   unfurling, zero RPM holds.
 - M4 thrust along the sail normal, Create-native stress scaling with area and
   RPM.
 - M5 canvas texture, dyeing, cloth rustle, goggles readout, recipes, loot
   tables, mining tags.
+- M6 sail plane fitted from the anchors themselves (a symmetric square sail no
+  longer degenerates), radial cloth mesh instead of a three-triangle fan,
+  direction marker on the controller, generated block and item textures.
 
 Not verified in game yet — the two open assumptions are that Sable's
 `RigidBodyHandle.applyImpulseAtPoint` takes plot coordinates for the point, and

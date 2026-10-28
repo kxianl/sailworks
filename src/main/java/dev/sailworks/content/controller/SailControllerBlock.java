@@ -28,6 +28,11 @@ import net.minecraft.world.phys.BlockHitResult;
  * negative RPM furls it; zero RPM holds the current unfurl value. Stress use is
  * Create's native {@code base impact * |RPM|}: this block only registers a
  * base impact, the kinetic network does the rest.
+ *
+ * <p>Anchors are bound with the sail link, not by this block. The only
+ * empty-hand interactions left are a status readout (plain use) and clearing
+ * the bindings (shift-use), which are there so a controller can be inspected
+ * and reset without fishing the link out of a chest.
  */
 public class SailControllerBlock extends DirectionalKineticBlock implements IBE<SailControllerBlockEntity> {
 
@@ -50,23 +55,34 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
     }
 
     /**
-     * Shift-use with an empty hand claims nearby sail anchors. The controller
-     * looks for anchors it does not own yet within {@code MAX_SPAN}, nearest
-     * first, and reports how many it holds and the enclosed area.
+     * Plain use reports the sail, shift-use clears it. Both are server-side
+     * only; the action bar message is enough to confirm the action.
+     *
+     * <p>An empty hand is required. The block sees this call before the held
+     * item gets its {@code useOn}, and consuming here would stop the sail link
+     * from ever binding to a controller.
      */
     @Override
     public InteractionResult useWithoutItem(BlockState state, Level level, BlockPos pos, Player player,
                                             BlockHitResult hitResult) {
-        if (player.isShiftKeyDown()
-                && level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller) {
-            if (!level.isClientSide) {
-                int count = controller.bindAnchors();
-                player.displayClientMessage(Component.translatable("sailworks.message.anchors_bound",
-                        count, String.format("%.1f", controller.getSailArea())), true);
-            }
+        if (!player.getMainHandItem().isEmpty()) {
+            return InteractionResult.PASS;
+        }
+        if (!(level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller)) {
+            return super.useWithoutItem(state, level, pos, player, hitResult);
+        }
+        if (level.isClientSide) {
             return InteractionResult.SUCCESS;
         }
-        return super.useWithoutItem(state, level, pos, player, hitResult);
+
+        if (player.isShiftKeyDown()) {
+            controller.unbindAll();
+            player.displayClientMessage(Component.translatable("sailworks.message.unbound"), true);
+        } else {
+            player.displayClientMessage(Component.translatable("sailworks.message.status",
+                    controller.getAnchorCount(), String.format("%.1f", controller.getSailArea())), true);
+        }
+        return InteractionResult.SUCCESS;
     }
 
     /**

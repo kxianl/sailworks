@@ -76,10 +76,11 @@ public final class SailworksConfig {
 
         builder.comment("Anchor grouping limits").push("anchors");
         MAX_ANCHORS = builder
-                .comment("Hard cap on anchors claimed by one controller. Bounds hull and mesh cost.")
+                .comment("Hard cap on anchors bound to one controller. Bounds hull and mesh cost.")
                 .defineInRange("maxAnchors", 8, 3, 32);
         MAX_SPAN = builder
-                .comment("Maximum distance in blocks between a controller and a claimed anchor.")
+                .comment("Maximum distance in blocks between a controller and an anchor it may bind.",
+                        "Also the reach of the sail link, so a sail cannot be built across a base.")
                 .defineInRange("maxSpan", 16, 2, 64);
         builder.pop();
 

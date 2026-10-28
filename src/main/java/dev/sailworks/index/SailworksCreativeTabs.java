@@ -21,6 +21,7 @@ public final class SailworksCreativeTabs {
                     .displayItems((params, output) -> {
                         output.accept(SailworksItems.SAIL_CONTROLLER.get());
                         output.accept(SailworksItems.SAIL_ANCHOR.get());
+                        output.accept(SailworksItems.SAIL_LINK.get());
                     })
                     .build());
 
