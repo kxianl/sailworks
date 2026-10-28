@@ -1,0 +1,7 @@
+{
+  "replace": false,
+  "values": [
+    "sailworks:sail_controller",
+    "sailworks:sail_anchor"
+  ]
+}

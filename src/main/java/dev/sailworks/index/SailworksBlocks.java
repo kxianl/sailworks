@@ -4,6 +4,7 @@ import dev.sailworks.Sailworks;
 import dev.sailworks.content.anchor.SailAnchorBlock;
 import dev.sailworks.content.controller.SailControllerBlock;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.material.MapColor;
 import net.neoforged.bus.api.IEventBus;
@@ -24,6 +25,7 @@ public final class SailworksBlocks {
             () -> new SailAnchorBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.METAL)
                     .strength(2.0f)
+                    .sound(SoundType.METAL)
                     .requiresCorrectToolForDrops()));
 
     /**
@@ -35,7 +37,9 @@ public final class SailworksBlocks {
             () -> new SailControllerBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.WOOD)
                     .strength(2.0f)
-                    .noOcclusion()));
+                    .sound(SoundType.WOOD)
+                    .noOcclusion()
+                    .requiresCorrectToolForDrops()));
 
     public static void register(IEventBus bus) {
         BLOCKS.register(bus);
