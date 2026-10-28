@@ -6,10 +6,13 @@ import dev.sailworks.index.SailworksBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
@@ -66,15 +69,37 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
     }
 
     /**
-     * M1 probe hook, kept out of the way on a stick: shift-use queues one impulse
-     * so the sub-level coordinate frame and force units can be checked in game.
-     * This has no gameplay role and goes away once thrust is calibrated.
+     * Item interactions, in priority order:
+     * <ol>
+     *   <li>any dye recolours the cloth;</li>
+     *   <li>the M1 probe hook, kept out of the way on a stick.</li>
+     * </ol>
+     *
+     * <p>{@link DyeColor#getColor(ItemStack)} is the canonical way to ask "is this
+     * a dye, and which one"; it returns null for everything else, so it cannot
+     * swallow unrelated items. Dyeing does not require bound anchors — a furled
+     * sail can be coloured before the anchors go up.
      */
     @Override
     public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
                                            Player player, InteractionHand hand, BlockHitResult hitResult) {
-        if (stack.is(Items.STICK) && player.isShiftKeyDown()
-                && level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller) {
+        if (!(level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller)) {
+            return super.useItemOn(stack, state, level, pos, player, hand, hitResult);
+        }
+
+        DyeColor color = DyeColor.getColor(stack);
+        if (color != null) {
+            if (!level.isClientSide) {
+                controller.setDyeColor(color);
+                if (!player.isCreative()) {
+                    stack.shrink(1);
+                }
+                level.playSound(null, pos, SoundEvents.DYE_USE, SoundSource.BLOCKS, 1.0f, 1.0f);
+            }
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
+
+        if (stack.is(Items.STICK) && player.isShiftKeyDown()) {
             if (!level.isClientSide) {
                 controller.queueProbeImpulse(10.0);
                 player.displayClientMessage(Component.literal("Sailworks: probe impulse queued (10 N*s)"), true);

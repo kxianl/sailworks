@@ -24,12 +24,14 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
 import org.slf4j.Logger;
 
@@ -88,6 +90,13 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
     /** Counts up while the sheet is moving; drives the periodic cloth rustle. */
     private int rustleTicks;
+
+    /**
+     * Cloth colour, or {@code null} for the undyed canvas. The texture is a
+     * light canvas and is multiplied by {@link DyeColor#getTextureDiffuseColor()},
+     * so dyeing tints it rather than replacing it.
+     */
+    private DyeColor dye;
 
     public SailControllerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
@@ -167,6 +176,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             anchorTags.add(LongTag.valueOf(anchor.asLong()));
         }
         tag.put("Anchors", anchorTags);
+        if (dye != null) {
+            tag.putString("Dye", dye.getSerializedName());
+        }
         super.write(tag, registries, clientPacket);
     }
 
@@ -179,6 +191,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         for (int i = 0; i < anchorTags.size(); i++) {
             anchors.add(BlockPos.of(((LongTag) anchorTags.get(i)).getAsLong()));
         }
+        // byName returns the fallback (null) for an unknown name, which is what
+        // an old save or a removed colour should degrade to.
+        dye = tag.contains("Dye") ? DyeColor.byName(tag.getString("Dye"), null) : null;
         invalidateArea();
         if (clientPacket) {
             clientUnfurl.chase(unfurl, CLIENT_CHASE_SPEED, LerpedFloat.Chaser.EXP);
@@ -352,6 +367,22 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     /** 0 = furled, 1 = fully spread. */
     public float getUnfurl() {
         return unfurl;
+    }
+
+    /** Cloth colour, or {@code null} for undyed canvas. */
+    @Nullable
+    public DyeColor getDyeColor() {
+        return dye;
+    }
+
+    /** Server side: dyeing is a player action, so the caller syncs the packet. */
+    public void setDyeColor(@Nullable DyeColor color) {
+        if (dye == color) {
+            return;
+        }
+        dye = color;
+        setChanged();
+        sendData();
     }
 
     // ---------------------------------------------------------------------

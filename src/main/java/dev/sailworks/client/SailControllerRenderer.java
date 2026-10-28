@@ -12,6 +12,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -58,6 +59,9 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      */
     private static final double TEXTURE_BLOCKS = 2.0;
 
+    /** Vertex colour that leaves the texture as generated. */
+    private static final int UNDYED = 0xFFFFFF;
+
     /** Below this unfurl the sheet is invisible and only the roll is drawn. */
     private static final float MIN_VISIBLE_UNFURL = 0.02f;
 
@@ -103,12 +107,17 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
         PoseStack.Pose pose = poseStack.last();
 
+        // Dyeing multiplies the light canvas texture, so the weave survives.
+        DyeColor dye = be.getDyeColor();
+        int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
+
         float unfurl = be.getClientUnfurl(partialTick);
         if (unfurl < MIN_VISIBLE_UNFURL) {
-            drawRoll(consumer, pose, frame, packedLight, packedOverlay);
+            drawRoll(consumer, pose, frame, rgb, packedLight, packedOverlay);
             return;
         }
-        drawSheet(consumer, pose, frame, unfurl, packedLight, packedOverlay);
+        drawSheet(consumer, pose, frame, unfurl, rgb, packedLight, packedOverlay);
+        // The yard is a spar, not cloth: it keeps the plain texture.
         drawYard(consumer, pose, frame, packedLight, packedOverlay);
     }
 
@@ -117,7 +126,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     // ------------------------------------------------------------------
 
     private static void drawSheet(VertexConsumer consumer, PoseStack.Pose pose, Frame frame, float unfurl,
-                                  int light, int overlay) {
+                                  int rgb, int light, int overlay) {
         List<Point2> hull = frame.hull();
         int count = hull.size();
         if (count < SailGeometry.MIN_ANCHORS) {
@@ -150,13 +159,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             Vec3 vib = frame.point(innerB.x(), innerB.y(), unfurl, bulge * 0.65);
 
             // Outer band, then the inner ring, then the fan to the centroid.
-            triangle(consumer, pose, va, vb, vib, frame.normal(), light, overlay,
+            triangle(consumer, pose, va, vb, vib, frame.normal(), rgb, light, overlay,
                     uv(a.x(), a.y()), uv(b.x(), b.y()),
                     uv(innerB.x(), innerB.y()));
-            triangle(consumer, pose, va, vib, via, frame.normal(), light, overlay,
+            triangle(consumer, pose, va, vib, via, frame.normal(), rgb, light, overlay,
                     uv(a.x(), a.y()), uv(innerB.x(), innerB.y()),
                     uv(innerA.x(), innerA.y()));
-            triangle(consumer, pose, via, vib, center, frame.normal(), light, overlay,
+            triangle(consumer, pose, via, vib, center, frame.normal(), rgb, light, overlay,
                     uv(innerA.x(), innerA.y()), uv(innerB.x(), innerB.y()),
                     uv(centerA, centerB));
         }
@@ -177,12 +186,12 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
     /** The rolled-up sail: a thin prism lying along the rotation axis. */
     private static void drawRoll(VertexConsumer consumer, PoseStack.Pose pose, Frame frame,
-                                 int light, int overlay) {
+                                 int rgb, int light, int overlay) {
         Vec3 along = frame.axis().scale(frame.maxA() - frame.minA());
         Vec3 base = frame.point(frame.minA(), 0.0, 1.0f, 0.0);
         Vec3 side = frame.down().scale(0.09);
         Vec3 up = frame.normal().scale(0.09);
-        box(consumer, pose, base, along, side, up, frame.normal(), light, overlay);
+        box(consumer, pose, base, along, side, up, frame.normal(), rgb, light, overlay);
     }
 
     /** A visible rod along the yard so an empty controller still reads as a mast head. */
@@ -192,11 +201,11 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         Vec3 base = frame.point(frame.minA() - 0.2, 0.0, 1.0f, 0.0);
         Vec3 side = frame.down().scale(0.05);
         Vec3 up = frame.normal().scale(0.05);
-        box(consumer, pose, base, along, side, up, frame.normal(), light, overlay);
+        box(consumer, pose, base, along, side, up, frame.normal(), UNDYED, light, overlay);
     }
 
     private static void box(VertexConsumer consumer, PoseStack.Pose pose, Vec3 base, Vec3 along, Vec3 side, Vec3 up,
-                            Vec3 normal, int light, int overlay) {
+                            Vec3 normal, int rgb, int light, int overlay) {
         Vec3 p000 = base.subtract(side).subtract(up);
         Vec3 p100 = p000.add(along);
         Vec3 p010 = p000.add(side.scale(2));
@@ -206,12 +215,12 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         Vec3 p011 = p010.add(up.scale(2));
         Vec3 p111 = p110.add(up.scale(2));
 
-        quad(consumer, pose, p000, p100, p110, p010, normal, light, overlay);
-        quad(consumer, pose, p001, p011, p111, p101, normal, light, overlay);
-        quad(consumer, pose, p000, p001, p101, p100, normal, light, overlay);
-        quad(consumer, pose, p010, p110, p111, p011, normal, light, overlay);
-        quad(consumer, pose, p000, p010, p011, p001, normal, light, overlay);
-        quad(consumer, pose, p100, p101, p111, p110, normal, light, overlay);
+        quad(consumer, pose, p000, p100, p110, p010, normal, rgb, light, overlay);
+        quad(consumer, pose, p001, p011, p111, p101, normal, rgb, light, overlay);
+        quad(consumer, pose, p000, p001, p101, p100, normal, rgb, light, overlay);
+        quad(consumer, pose, p010, p110, p111, p011, normal, rgb, light, overlay);
+        quad(consumer, pose, p000, p010, p011, p001, normal, rgb, light, overlay);
+        quad(consumer, pose, p100, p101, p111, p110, normal, rgb, light, overlay);
     }
 
     // ------------------------------------------------------------------
@@ -219,26 +228,26 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     // ------------------------------------------------------------------
 
     private static void triangle(VertexConsumer consumer, PoseStack.Pose pose,
-                                 Vec3 a, Vec3 b, Vec3 c, Vec3 normal, int light, int overlay,
+                                 Vec3 a, Vec3 b, Vec3 c, Vec3 normal, int rgb, int light, int overlay,
                                  float[] uvA, float[] uvB, float[] uvC) {
-        vertex(consumer, pose, a, normal, light, overlay, uvA);
-        vertex(consumer, pose, b, normal, light, overlay, uvB);
-        vertex(consumer, pose, c, normal, light, overlay, uvC);
+        vertex(consumer, pose, a, normal, rgb, light, overlay, uvA);
+        vertex(consumer, pose, b, normal, rgb, light, overlay, uvB);
+        vertex(consumer, pose, c, normal, rgb, light, overlay, uvC);
     }
 
     private static void quad(VertexConsumer consumer, PoseStack.Pose pose,
-                             Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, int light, int overlay) {
+                             Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, int rgb, int light, int overlay) {
         float[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        vertex(consumer, pose, a, normal, light, overlay, uv[0]);
-        vertex(consumer, pose, b, normal, light, overlay, uv[1]);
-        vertex(consumer, pose, c, normal, light, overlay, uv[2]);
-        vertex(consumer, pose, d, normal, light, overlay, uv[3]);
+        vertex(consumer, pose, a, normal, rgb, light, overlay, uv[0]);
+        vertex(consumer, pose, b, normal, rgb, light, overlay, uv[1]);
+        vertex(consumer, pose, c, normal, rgb, light, overlay, uv[2]);
+        vertex(consumer, pose, d, normal, rgb, light, overlay, uv[3]);
     }
 
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 position, Vec3 normal,
-                               int light, int overlay, float[] uv) {
+                               int rgb, int light, int overlay, float[] uv) {
         consumer.addVertex(pose, (float) position.x, (float) position.y, (float) position.z)
-                .setColor(255, 255, 255, 255)
+                .setColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255)
                 .setUv(uv[0], uv[1])
                 .setOverlay(overlay)
                 .setLight(light)
