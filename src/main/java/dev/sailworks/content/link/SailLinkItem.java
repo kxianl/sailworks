@@ -92,10 +92,19 @@ public class SailLinkItem extends Item {
             return;
         }
 
+        int before = controller.getAnchorCount();
         int bound = controller.bindAnchors(selected);
+        int added = bound - before;
+        int skipped = selected.size() - added;
         clearSelection(stack);
-        player.displayClientMessage(Component.translatable("sailworks.message.link_bound",
-                bound, String.format("%.1f", controller.getSailArea())), true);
+        String area = String.format("%.1f", controller.getSailArea());
+        // One message, not two: the action bar would overwrite the first.
+        // Skipped anchors were not anchors in this controller's space, were
+        // further than maxSpan, or were already bound; say so rather than
+        // dropping them silently.
+        player.displayClientMessage(skipped > 0
+                ? Component.translatable("sailworks.message.link_bound_skipped", bound, area, skipped)
+                : Component.translatable("sailworks.message.link_bound", bound, area), true);
         level.playSound(null, controller.getBlockPos(), SoundEvents.ITEM_FRAME_ADD_ITEM,
                 SoundSource.PLAYERS, 0.7f, 1.0f);
     }

@@ -249,7 +249,12 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             if (anchors.contains(pos)) {
                 continue;
             }
-            if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get())) {
+            // A level that cannot see its chunks reports air everywhere; Sable
+            // sub-levels may do exactly that. The click already proved the
+            // block is an anchor in the level the player pointed at, so when
+            // this level admits it has nothing loaded there, fall back to the
+            // distance check alone instead of rejecting a good binding.
+            if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get()) && level.isLoaded(pos)) {
                 continue;
             }
             if (distSqr(worldPosition, pos) > maxSpanSq) {

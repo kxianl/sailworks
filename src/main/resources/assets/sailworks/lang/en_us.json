@@ -7,6 +7,7 @@
   "sailworks.tooltip.link_usage": "Right-click anchors, then the controller",
   "sailworks.message.link_selected": "Sail Link: %s anchor(s) selected",
   "sailworks.message.link_bound": "Sail: %s anchors, %s blocks²",
+  "sailworks.message.link_bound_skipped": "Sail: %s anchors, %s blocks² (%s skipped)",
   "sailworks.message.status": "Sail: %s anchors, %s blocks²",
   "sailworks.message.unbound": "Sail anchors cleared",
   "sailworks.goggles.sail": "Sail",

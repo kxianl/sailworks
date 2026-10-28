@@ -7,6 +7,7 @@
   "sailworks.tooltip.link_usage": "先右键支点，再右键控制器",
   "sailworks.message.link_selected": "帆索链接器：已选中 %s 个支点",
   "sailworks.message.link_bound": "风帆：%s 个支点，%s 格²",
+  "sailworks.message.link_bound_skipped": "风帆：%s 个支点，%s 格²（跳过 %s 个）",
   "sailworks.message.status": "风帆：%s 个支点，%s 格²",
   "sailworks.message.unbound": "已清除风帆支点",
   "sailworks.goggles.sail": "风帆",
