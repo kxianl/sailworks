@@ -2,5 +2,10 @@
   "itemGroup.sailworks": "帆工",
   "block.sailworks.sail_controller": "风帆控制器",
   "block.sailworks.sail_anchor": "风帆支点",
-  "sailworks.message.anchors_bound": "风帆：%s 个支点，%s 格²"
+  "sailworks.message.anchors_bound": "风帆：%s 个支点，%s 格²",
+  "sailworks.goggles.sail": "风帆",
+  "sailworks.goggles.unfurl": "张起：%s",
+  "sailworks.goggles.anchors": "支点：%s",
+  "sailworks.goggles.area": "帆面面积：%s 格²",
+  "sailworks.goggles.bind_hint": "潜行右键以绑定 %s 个或更多附近支点"
 }

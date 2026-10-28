@@ -2,5 +2,10 @@
   "itemGroup.sailworks": "Sailworks",
   "block.sailworks.sail_controller": "Sail Controller",
   "block.sailworks.sail_anchor": "Sail Anchor",
-  "sailworks.message.anchors_bound": "Sail: %s anchors, %s blocks²"
+  "sailworks.message.anchors_bound": "Sail: %s anchors, %s blocks²",
+  "sailworks.goggles.sail": "Sail",
+  "sailworks.goggles.unfurl": "Unfurl: %s",
+  "sailworks.goggles.anchors": "Anchors: %s",
+  "sailworks.goggles.area": "Sail area: %s blocks²",
+  "sailworks.goggles.bind_hint": "Shift-use to bind %s or more nearby anchors"
 }

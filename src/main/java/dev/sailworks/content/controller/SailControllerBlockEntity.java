@@ -5,10 +5,13 @@ import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
+import dev.sailworks.Sailworks;
 import dev.sailworks.config.SailworksConfig;
 import dev.sailworks.index.SailworksBlocks;
 import dev.sailworks.sail.SailGeometry;
 import net.createmod.catnip.animation.LerpedFloat;
+import net.createmod.catnip.lang.Lang;
+import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
@@ -16,6 +19,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
@@ -321,6 +325,54 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     /** 0 = furled, 1 = fully spread. */
     public float getUnfurl() {
         return unfurl;
+    }
+
+    // ---------------------------------------------------------------------
+    // Goggles
+    // ---------------------------------------------------------------------
+
+    /**
+     * Engineer's goggles readout.
+     *
+     * <p>Only synced state is shown: unfurl and the anchor list both travel to
+     * the client in {@link #write}, so the numbers match what the server
+     * simulates. Thrust is deliberately absent — it depends on a SERVER config
+     * value the client never receives, and a tooltip that silently reports the
+     * default would be worse than a shorter one.
+     */
+    @Override
+    public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
+        // Kinetic speed and stress lines first, the same as any Create machine.
+        super.addToGoggleTooltip(tooltip, isPlayerSneaking);
+
+        Lang.builder(Sailworks.MOD_ID)
+                .translate("goggles.sail")
+                .style(ChatFormatting.GOLD)
+                .forGoggles(tooltip);
+
+        Lang.builder(Sailworks.MOD_ID)
+                .translate("goggles.unfurl", Math.round(unfurl * 100.0f) + "%")
+                .forGoggles(tooltip, 1);
+
+        int anchorCount = anchors.size();
+        Lang.builder(Sailworks.MOD_ID)
+                .translate("goggles.anchors", anchorCount)
+                .style(anchorCount < SailGeometry.MIN_ANCHORS ? ChatFormatting.RED : ChatFormatting.GRAY)
+                .forGoggles(tooltip, 1);
+
+        if (anchorCount < SailGeometry.MIN_ANCHORS) {
+            // No polygon, no sail: say how to fix it instead of printing 0.0.
+            Lang.builder(Sailworks.MOD_ID)
+                    .translate("goggles.bind_hint", SailGeometry.MIN_ANCHORS)
+                    .style(ChatFormatting.DARK_GRAY)
+                    .forGoggles(tooltip, 1);
+            return true;
+        }
+
+        Lang.builder(Sailworks.MOD_ID)
+                .translate("goggles.area", String.format("%.1f", getSailArea()))
+                .forGoggles(tooltip, 1);
+        return true;
     }
 
     /** Interpolated client value, safe to call from the render thread. */

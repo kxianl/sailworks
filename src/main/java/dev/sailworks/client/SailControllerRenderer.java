@@ -12,6 +12,7 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -57,6 +58,22 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
     /** Renderer provider signature requires a context constructor. */
     public SailControllerRenderer(BlockEntityRendererProvider.Context context) {
+    }
+
+    /**
+     * The sail is much larger than the controller block, so the vanilla
+     * one-block bounds would cull the sheet the moment the controller leaves the
+     * frustum, while the cloth is still on screen. Cover the controller, every
+     * bound anchor and a margin for the bulge and the yard overhang.
+     */
+    @Override
+    public AABB getRenderBoundingBox(SailControllerBlockEntity be) {
+        BlockPos origin = be.getBlockPos();
+        AABB box = new AABB(origin);
+        for (BlockPos anchor : be.getAnchors()) {
+            box = box.minmax(new AABB(anchor));
+        }
+        return box.inflate(2.0);
     }
 
     @Override
