@@ -75,10 +75,11 @@ any code or assets from Create: Aeronautics / Simulated.
 2. Shift-use the controller with an empty hand to bind the nearest anchors.
    The chat line reports how many were claimed and the enclosed area; anchor
    blocks can be broken later and are dropped automatically within a second.
-3. Feed rotation into the controller's shaft end. Clockwise unfurls,
+3. Feed rotation into either end of the controller's axis. Clockwise unfurls,
    counter-clockwise furls, no rotation holds. The sail costs
    `impact × |RPM|` stress, so a big sail at high speed is expensive.
-4. Wear Create's engineer's goggles to read unfurl, anchor count and area.
+4. Right-click with any dye to colour the cloth.
+5. Wear Create's engineer's goggles to read unfurl, anchor count and area.
 
 The sail plane contains the controller's rotation axis and the direction to the
 anchor centroid; thrust acts along that plane's normal. Flipping the controller
@@ -105,7 +106,8 @@ only to hand that classpath to the script.
   unfurling, zero RPM holds.
 - M4 thrust along the sail normal, Create-native stress scaling with area and
   RPM.
-- M5 canvas texture, goggles readout, recipes, loot tables, mining tags.
+- M5 canvas texture, dyeing, cloth rustle, goggles readout, recipes, loot
+  tables, mining tags.
 
 Not verified in game yet — the two open assumptions are that Sable's
 `RigidBodyHandle.applyImpulseAtPoint` takes plot coordinates for the point, and
