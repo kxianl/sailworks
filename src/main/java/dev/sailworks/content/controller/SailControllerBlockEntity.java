@@ -48,11 +48,16 @@ import java.util.List;
  *   <li>1 = fully spread across the anchor polygon.</li>
  * </ul>
  *
- * <p>While airborne the server changes it from the kinetic speed:
+ * <p>While the network turns, the server changes it from the kinetic speed:
  * {@code d(unfurl)/dt = sign(rpm) * min(|rpm|, maxRpm)/maxRpm * unfurlPerSecond}.
  * At 20 ticks/s the per-tick step therefore uses 0.05 s. Zero RPM (including an
  * overstressed network, because Create returns 0 in that case) leaves the value
  * untouched.
+ *
+ * <p>The block entity also owns everything derived from the anchors: the bound
+ * anchor list (plot coordinates), the enclosed area, the sail plane normal used
+ * for thrust, the dye colour and the client-side render state. Nothing here is
+ * per-anchor state; the anchor block itself is stateless.
  */
 public class SailControllerBlockEntity extends KineticBlockEntity implements BlockEntitySubLevelActor {
 
@@ -375,7 +380,10 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         return dye;
     }
 
-    /** Server side: dyeing is a player action, so the caller syncs the packet. */
+    /**
+     * Server only. Callers are block interactions, so the client packet is sent
+     * from here rather than left to them.
+     */
     public void setDyeColor(@Nullable DyeColor color) {
         if (dye == color) {
             return;
