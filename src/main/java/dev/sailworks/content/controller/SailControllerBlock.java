@@ -42,10 +42,11 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
 
     @Override
     public boolean hasShaftTowards(LevelReader world, BlockPos pos, BlockState state, Direction face) {
-        // Only the facing side is a shaft connection. This keeps the controller
-        // usable as a "mast head" without accidentally joining every adjacent
-        // kinetic block on all six sides.
-        return face == state.getValue(FACING);
+        // Both ends of the rotation axis connect, the way every Create machine
+        // behaves, so a drive line can come in from either side of the mast.
+        // The four radial faces stay inert: the block is a mast head, not a
+        // hub that joins everything touching it.
+        return face.getAxis() == state.getValue(FACING).getAxis();
     }
 
     /**
