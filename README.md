@@ -68,7 +68,46 @@ any code or assets from Create: Aeronautics / Simulated.
 - The upstream `AGENTS.md` asks AI assistants not to work on their source code.
   This repository only uses their published binary API and public documentation.
 
+## Using it in game
+
+1. Place one **Sail Controller** and at least three **Sail Anchors** within
+   `maxSpan` blocks of it (default 16).
+2. Shift-use the controller with an empty hand to bind the nearest anchors.
+   The chat line reports how many were claimed and the enclosed area; anchor
+   blocks can be broken later and are dropped automatically within a second.
+3. Feed rotation into the controller's shaft end. Clockwise unfurls,
+   counter-clockwise furls, no rotation holds. The sail costs
+   `impact × |RPM|` stress, so a big sail at high speed is expensive.
+4. Wear Create's engineer's goggles to read unfurl, anchor count and area.
+
+The sail plane contains the controller's rotation axis and the direction to the
+anchor centroid; thrust acts along that plane's normal. Flipping the controller
+around (so it faces the opposite way) reverses the thrust direction.
+
+## Checks
+
+The geometry is the only part that can be verified outside a game:
+
+```bash
+./scripts/geometry-check/run.sh
+```
+
+It compiles the real `SailGeometry` against Gradle's compile classpath and
+asserts the hull, area and normal cases. `gradle printCompileClasspath` exists
+only to hand that classpath to the script.
+
 ## Status
 
-M0/M1: project skeleton plus a sub-level rendering / force probe. The probe
-decides whether the dynamic cloth renderer can run inside Sable sub-levels.
+- M0/M1 skeleton, sub-level probe hook (shift-use with a stick on the
+  controller queues one impulse; see `PROBE_LOG_PHYSICS`).
+- M2 anchor binding, convex-hull sail polygon, enclosed area.
+- M3 kinetic furling: RPM magnitude sets the rate, sign selects furling or
+  unfurling, zero RPM holds.
+- M4 thrust along the sail normal, Create-native stress scaling with area and
+  RPM.
+- M5 canvas texture, goggles readout, recipes, loot tables, mining tags.
+
+Not verified in game yet — the two open assumptions are that Sable's
+`RigidBodyHandle.applyImpulseAtPoint` takes plot coordinates for the point, and
+that textures loaded for `RenderType.entityCutoutNoCull` wrap as `GL_REPEAT`
+(the sail's UVs rely on it to tile). Both are cheap to check from a dev client.
