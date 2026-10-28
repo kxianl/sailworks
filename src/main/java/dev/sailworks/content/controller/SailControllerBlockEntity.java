@@ -21,6 +21,8 @@ import net.minecraft.nbt.LongTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -63,6 +65,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     /** Only send a packet after this much change, to avoid spamming clients. */
     private static final float SYNC_EPSILON = 0.02f;
 
+    /** Ticks between cloth rustles while the sheet is moving (~0.6 s). */
+    private static final int RUSTLE_INTERVAL = 12;
+
     private float unfurl;
     private float lastSyncedUnfurl;
 
@@ -80,6 +85,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
     /** Cached enclosed area in blocks squared; invalidated whenever anchors change. */
     private double cachedArea;
+
+    /** Counts up while the sheet is moving; drives the periodic cloth rustle. */
+    private int rustleTicks;
 
     public SailControllerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
@@ -122,14 +130,33 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         unfurl = Mth.clamp(unfurl + step, 0.0f, 1.0f);
 
         if (Math.abs(unfurl - before) <= 0.0f) {
+            // Fully furled or fully spread: the sheet has stopped moving.
+            rustleTicks = 0;
             return;
         }
+
+        playRustle();
 
         setChanged();
         if (Math.abs(unfurl - lastSyncedUnfurl) >= SYNC_EPSILON || unfurl == 0.0f || unfurl == 1.0f) {
             lastSyncedUnfurl = unfurl;
             sendData();
         }
+    }
+
+    /**
+     * Canvas rustle while the sheet is in motion. Vanilla's wool sounds are the
+     * closest fit and cost no assets; the volume is low enough to sit under
+     * Create's machine noise, and the pitch jitter keeps a long unfurl from
+     * sounding like a metronome.
+     */
+    private void playRustle() {
+        if (++rustleTicks < RUSTLE_INTERVAL) {
+            return;
+        }
+        rustleTicks = 0;
+        level.playSound(null, worldPosition, SoundEvents.WOOL_HIT, SoundSource.BLOCKS,
+                0.35f, 0.85f + level.random.nextFloat() * 0.3f);
     }
 
     @Override
