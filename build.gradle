@@ -98,3 +98,13 @@ processResources {
         expand props
     }
 }
+
+// Developer helper: the geometry check (scripts/geometry-check) needs the same
+// classpath javac uses, including Minecraft's own libraries. Gradle is the only
+// component that knows where those live, so it exports them on demand.
+tasks.register('printCompileClasspath') {
+    def cp = sourceSets.main.compileClasspath
+    doLast {
+        println cp.asPath
+    }
+}
