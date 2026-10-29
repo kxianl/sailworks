@@ -1,133 +1,153 @@
 # Sailworks
 
-A Create: Aeronautics addon that adds **kinetically furled, multi-anchor sails**.
+一个《机械动力：航空学》（Create: Aeronautics）附属模组，加入**由应力驱动的多方块风帆**。
 
-A sail is defined by one *controller* block and three or more *anchor* blocks.
-The controller takes rotational input from Create's kinetic network:
+一面帆由三个方块组成：**风帆控制器**（唯一持有状态、唯一接入动力的方块）、
+**桅杆顶点**（帆的悬挂点，即收放基准）和三个以上**风帆支点**（决定帆面轮廓）。
+控制器接入机械动力的动能网络后：
 
-- rotation speed sets how fast the sail unfurls / furls;
-- rotation direction selects unfurl (clockwise) or furl (counter-clockwise);
-- with no rotation the sail holds its current size;
-- stress use follows Create's native rule `base impact × |RPM|`;
-- the sail surface is a dynamic cloth mesh rendered by the controller;
-- when fully or partly unfurled, it applies a small thrust along the sail normal,
-  scaled by the area enclosed by the anchors.
+- 转速决定收放速度；
+- 转向决定张起还是收起；
+- 没有转速时帆保持当前大小；
+- 应力消耗遵循机械动力原生规则 `基础影响 × |转速|`；
+- 帆面是控制器实时生成的布面网格；
+- 张起后沿帆面法线产生推力，大小由支点围成的面积决定（默认关闭，
+  原因见「尚未在游戏内验证的假设」）。
 
-Decoration comes first: the thrust is deliberately modest and configurable.
+装饰优先：推力刻意做得温和，且可以配置。
 
-## Target platform
+## 目标平台
 
-| Component | Version |
+| 组件 | 版本 |
 | --- | --- |
 | Minecraft | 1.21.1 |
-| NeoForge | 21.1.247 (min 21.1.228) |
+| NeoForge | 21.1.247（最低 21.1.228） |
 | Java | 21 |
 | Create | 6.0.10-280 |
-| Sable | 2.0.4-37 (range `[2.0.0,3.0.0)`) |
+| Sable | 2.0.4-37（范围 `[2.0.0,3.0.0)`） |
 | Simulated / Aeronautics | 1.3.2 |
 
-## Development
+## 开发
 
 ```bash
-# 1. Download the pinned runtime mods and unpack compile-time classes
+# 1. 下载固定版本的运行时模组，并解出编译期需要的类
 ./scripts/fetch-deps.sh
 
-# 2. Build (adds the mirror init script and uses the local Gradle)
+# 2. 构建（会自动带上镜像 init 脚本并使用本地 Gradle）
 ./scripts/dev-build.sh build
 
-# 3. Run a dev client (the build also copies the mods into runs/client/mods)
+# 3. 启动开发客户端（构建时已把模组拷进 runs/client/mods）
 ./scripts/dev-build.sh runClient
 ```
 
-In PowerShell, where `bash` may not be on `PATH`, the wrapper has a twin:
+在 PowerShell 中，如果 `bash` 不在 `PATH` 上，有一个对应的包装脚本：
 
 ```powershell
 .\scripts\dev-build.ps1 build
 .\scripts\dev-build.ps1 runClient
 ```
 
-Dependencies are intentionally **not** published to a Maven repository by the
-upstream project, so `scripts/fetch-deps.sh` downloads the pinned release jars
-from Modrinth and extracts the nested jars needed for compilation.
+上游项目**故意不**把依赖发布到 Maven 仓库，因此 `scripts/fetch-deps.sh` 会从
+Modrinth 下载固定版本的发布 jar，并解出其中嵌套的、编译需要的 jar。
 
-### Networks that cannot reach maven.neoforged.net
+### 无法访问 maven.neoforged.net 的网络
 
-ModDevGradle resolves the NeoForge userdev and its NeoForm runtime from
-`maven.neoforged.net`. Where that host is filtered, pass the init script:
+ModDevGradle 需要从 `maven.neoforged.net` 拉取 NeoForge userdev 和 NeoForm
+运行时。若该域名被过滤，加上 init 脚本即可：
 
 ```bash
 gradle -I scripts/neoforged-mirror.init.gradle build
 ```
 
-It rewrites any repository URL on that host to the CDN alias that fronts it
-(same paths, same content). It is a developer convenience only — never a build
-requirement, and never shipped in the jar.
+它把该域名下的仓库地址改写到为它提供服务的 CDN 别名（路径和内容完全一致）。
+这只是开发便利，**不是**构建的必需条件，也不会打进发布的 jar。
 
-## License and upstream boundaries
+## 许可与上游边界
 
-This project is MIT-licensed. It is an independent addon and does not contain
-any code or assets from Create: Aeronautics / Simulated.
+本项目使用 MIT 许可。它是一个独立附属，不包含任何来自 Create: Aeronautics /
+Simulated 的代码或素材。
 
-- Create Aeronautics code is MIT, but its `assets/` are All Rights Reserved:
-  all textures, models, sounds and translations in this mod are original.
-- Sable is PolyForm Shield 1.0.0: this addon is complementary, not a competing
-  physics implementation, and does not redistribute Sable.
-- The upstream `AGENTS.md` asks AI assistants not to work on their source code.
-  This repository only uses their published binary API and public documentation.
+- Create: Aeronautics 的代码是 MIT，但其 `assets/` 为 All Rights Reserved：
+  本模组的所有贴图、模型、音效与翻译均为原创。
+- Sable 使用 PolyForm Shield 1.0.0：本模组是互补品，不是与之竞争的物理实现，
+  也不重新分发 Sable。
+- 上游的 `AGENTS.md` 要求 AI 助手不要处理其源代码；本仓库只使用它们
+  已发布的二进制 API 与公开文档，从不阅读、修改或反编译其源码。
 
-## Using it in game
+## 在游戏内使用
 
-1. Place one **Sail Controller** and at least three **Sail Anchors** within
-   `maxSpan` blocks of it (default 16). The controller's brass-fitted face is
-   the side the shaft connects to; the sail hangs off the rotation axis.
-2. Right-click each anchor with the **Sail Link** to add it to the selection
-   (the action bar counts them), then right-click the controller to bind the
-   selection to that sail. Shift-right-click the controller to clear it.
-   Anchors can be bound one sail at a time, and broken anchors drop out
-   automatically within a second.
-3. Feed rotation into either end of the controller's axis. Clockwise unfurls,
-   counter-clockwise furls, no rotation holds. The sail costs
-   `impact × |RPM|` stress, so a big sail at high speed is expensive.
-4. Right-click with any dye to colour the cloth.
-5. Wear Create's engineer's goggles to read unfurl, anchor count, area and
-   extent. Plain right-click on the controller repeats the short version.
+1. 放下一个**风帆控制器**，再在 `maxSpan`（默认 16）格内放至少三个
+   **风帆支点**，用来圈出帆面的轮廓。
+2. 在桅杆顶部放一个**桅杆顶点**。帆就是挂在这条“帆桁”上的，收放也以它为基准；
+   不放也可以，此时以控制器自身为基准（旧存档的行为不变）。
+3. 用**帆索链接器**绑定：
+   - 右键支点 → 加入选择（动作栏显示已选数量，再右键一次取消）；
+   - 右键桅杆顶点 → 把这个桅杆一起带上（可再右键取消）；
+   - 右键控制器 → 提交，桅杆与支点一起绑定；
+   - 潜行右键控制器 → 清空它的全部绑定。
+4. 从控制器转轴的任意一端接入旋转。顺时针张起、逆时针收起、不转则保持。
+   应力消耗是 `影响 × |转速|`，所以大帆高速转很贵。
+5. 拿任意染料右键可以给布面上色。
+6. 戴机械动力的工程师护目镜可以看到张起度、支点数、面积、尺寸与桅杆状态；
+   空手右键控制器会重复显示简版信息。
 
-The sail plane is fitted through the anchors: it contains the controller's
-rotation axis and the direction the anchors spread along, so a symmetric square
-sail works as well as a lopsided one. The cloth outline is the anchors' convex
-hull in that plane, which is also the area that scales stress and thrust.
-Thrust acts along the plane's normal; flipping the controller around (so it
-faces the opposite way) reverses it.
+`enableThrust` 默认是 `false`。先在关闭推力的状态下确认“接入应力”本身不会让
+Sable 结构出问题（把 `probeLogPhysics` 打开可以看到每个物理步的速度），再打开
+推力单独验证它。如果关闭推力后结构仍然消失，那原因就不在推力上。
 
-## Checks
+### 帆面是怎么来的
 
-The geometry is the only part that can be verified outside a game:
+帆面不是“每个支点对拉一个三角形”，而是一张真正的三角网格：
+
+1. **平面**：由支点自身的散布拟合，平面必然包含控制器的转轴。四角对称的方帆
+   也能得到正确平面（旧版本用“控制器→支点质心”作方向，对称时会退化成零向量）。
+2. **轮廓**：支点在该平面上的凸包。轮廓就是面积，面积决定应力与推力上限。
+3. **网格**：轮廓按不超过一格的边长细分，再从形心向轮廓铺开，径向间距同样
+   不超过一格。所有三角形都很小，因此单个顶点移动不会撕开大片破洞。
+4. **鼓包**：轮廓上为零、中心最大，所以满张时帆边精确落在支点方块上。
+5. **绕行**：落在实体方块里的顶点会沿帆面法线被推到空气中——和绳索绕开
+   障碍物是同一个规则。
+6. **松弛**：几次拉普拉斯平滑（悬链形态的离散近似），之后再绕行一次，
+   以免松弛把布面推回方块里。
+
+收帆时，布面沿“帆桁”方向压缩，即向 `桅杆顶点` 那条线收拢。
+
+## 检查
+
+几何是唯一能在游戏外验证的部分：
 
 ```bash
 ./scripts/geometry-check/run.sh
 ```
 
-It compiles the real `SailGeometry` against Gradle's compile classpath and
-asserts the hull, area and normal cases. `gradle printCompileClasspath` exists
-only to hand that classpath to the script.
+它用 Gradle 的编译类路径编译**真实的** `SailGeometry` 与 `SailMesh`，并断言：
 
-## Status
+- 平面、凸包、面积、法线在各种朝向下的取值；
+- 网格的投影面积之和**精确等于**凸包面积（缺面或重叠都不可能通过）；
+- 没有退化三角形、所有边都很短、轮廓仍落在支点上；
+- 收帆时所有点都落在帆桁与半程之间；
+- 有一个实体方块插在帆面中间时，布面会绕开它，而轮廓点保持钉住。
 
-- M0/M1 skeleton, sub-level probe hook (shift-use with a stick on the
-  controller queues one impulse; see `PROBE_LOG_PHYSICS`).
-- M2 manual anchor binding with the sail link, convex-hull sail polygon,
-  enclosed area.
-- M3 kinetic furling: RPM magnitude sets the rate, sign selects furling or
-  unfurling, zero RPM holds.
-- M4 thrust along the sail normal, Create-native stress scaling with area and
-  RPM.
-- M5 canvas texture, dyeing, cloth rustle, goggles readout, recipes, loot
-  tables, mining tags.
-- M6 sail plane fitted from the anchors themselves (a symmetric square sail no
-  longer degenerates), radial cloth mesh instead of a three-triangle fan,
-  direction marker on the controller, generated block and item textures.
+`gradle printCompileClasspath` 只是用来把这个类路径交给脚本。
 
-Not verified in game yet — the two open assumptions are that Sable's
-`RigidBodyHandle.applyImpulseAtPoint` takes plot coordinates for the point, and
-that textures loaded for `RenderType.entityCutoutNoCull` wrap as `GL_REPEAT`
-(the sail's UVs rely on it to tile). Both are cheap to check from a dev client.
+## 状态
+
+- M0/M1 骨架；Sable 子世界探针钩子（手持木棍潜行右键控制器，排入一次冲量；
+  见 `probeLogPhysics`）。
+- M2 用帆索链接器手动绑定支点、凸包帆面、面积计算。
+- M3 动能收放：转速绝对值决定速度，符号决定张起或收起，零转速保持。
+- M4 沿帆面法线的推力；应力随面积与转速按机械动力原生方式缩放。
+- M5 布面贴图、染色、布料摩擦声、护目镜读数、配方、战利品表、挖掘标签。
+- M6 帆面平面由支点拟合；方向标识；由脚本生成的贴图。
+- M7 极坐标三角网格（不再是几个大三角形）、沿法线的方块绕行、拉普拉斯松弛；
+  `桅杆顶点`方块与手动绑定；物理回调加了异常隔离，推力改为作用在质心。
+
+### 尚未在游戏内验证的假设
+
+1. `RigidBodyHandle.applyImpulseAtPoint` 的**点**使用哪个坐标系。在确认之前，
+   推力只通过 `applyLinearImpulse` 作用在质心：给错坐标系的点不会报错，而是
+   变成一个几百格长的力臂，把整个子世界甩飞出去。
+2. 通过 `RenderType.entityCutoutNoCull` 直接加载的贴图是否按 `GL_REPEAT` 平铺
+   （帆面 UV 依赖它来重复纹理）。
+
+两条都只需要一次开发客户端就能确认。

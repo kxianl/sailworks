@@ -51,11 +51,15 @@ public final class SailworksConfig {
 
         builder.comment("Thrust applied to the sub-level").push("thrust");
         ENABLE_THRUST = builder
-                .comment("Decoration-first default: keep this on, but keep the force small.")
-                .define("enableThrust", true);
+                .comment("Off by default while the physics path is being verified.",
+                        "Thrust is applied as a pure linear impulse at the body's centre of",
+                        "mass. Turn this on once a bound, unfurled sail on a Sable structure",
+                        "has been seen to move without the structure misbehaving: if the",
+                        "structure still disappears with this off, the cause is not thrust.")
+                .define("enableThrust", false);
         THRUST_PER_BLOCK_AREA = builder
                 .comment("Newtons per block of anchor-enclosed area at full unfurl.",
-                        "Calibrate against Sable's mass units during M4; placeholder value only.")
+                        "Calibrate against Sable's mass units; placeholder value only.")
                 .defineInRange("thrustPerBlockArea", 2.0, 0.0, 1000.0);
         MAX_THRUST = builder
                 .comment("Hard cap on the force one sail may exert, in newtons.",
