@@ -184,11 +184,11 @@ public final class SailMesh {
             }
         }
 
-        route(frame, a, b, offset, rows, spokes, rings, solid);
-        smooth(offset, rows, spokes, rings);
+        route(frame, a, b, offset, spokes, rings, solid);
+        smooth(offset, spokes, rings);
         // The relaxation can drag a vertex back into the block it had just been
         // pushed out of, so routing runs once more, afterwards.
-        route(frame, a, b, offset, rows, spokes, rings, solid);
+        route(frame, a, b, offset, spokes, rings, solid);
 
         List<Vertex> vertices = new ArrayList<>(rows * spokes);
         for (int k = 0; k < rows * spokes; k++) {
@@ -260,7 +260,7 @@ public final class SailMesh {
      * the anchor block itself is solid.
      */
     private static void route(SailFrame frame, double[] a, double[] b, double[] offset,
-                              int rows, int spokes, int rings, SolidQuery solid) {
+                              int spokes, int rings, SolidQuery solid) {
         for (int r = 0; r < rings; r++) {
             for (int i = 0; i < spokes; i++) {
                 int k = r * spokes + i;
@@ -304,7 +304,7 @@ public final class SailMesh {
      * turns the conical profile of step 3 into a rounded, catenary-like belly.
      * The outline ring is skipped so the cloth stays tied to the anchors.
      */
-    private static void smooth(double[] offset, int rows, int spokes, int rings) {
+    private static void smooth(double[] offset, int spokes, int rings) {
         double[] next = offset.clone();
         for (int pass = 0; pass < SMOOTH_PASSES; pass++) {
             for (int r = 0; r < rings; r++) {

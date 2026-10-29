@@ -48,10 +48,11 @@ import java.util.List;
  * overstressed network, because Create returns 0 in that case) leaves the value
  * untouched.
  *
- * <p>The block entity also owns everything derived from the anchors: the bound
- * anchor list (in the controller's own block space), the sail frame fitted to
- * them, the dye colour and the client-side render state. Nothing here is
- * per-anchor state; the anchor block itself is stateless.
+ * <p>The block entity also owns everything derived from the rig: the bound
+ * anchor list and the optional mast head (both in the controller's own block
+ * space), the sail frame fitted to them, the dye colour and the client-side
+ * render state. Nothing here is per-anchor state; the anchor and mast blocks
+ * are stateless.
  *
  * <p>Anchors are bound by hand, with the sail link item, and never discovered
  * by scanning. That is deliberate: a scan has to decide which blocks are "near"
@@ -407,11 +408,13 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
-     * The fitted sail, in coordinates relative to this block's centre, or
-     * {@code null} when the bound anchors do not enclose an area.
+     * The fitted sail, in coordinates relative to {@link #getFrameOrigin()},
+     * or {@code null} when the bound anchors do not enclose an area.
      *
      * <p>Cached: the renderer asks once per frame and the physics tick once per
      * step, while the anchors only change on player action or chunk reload.
+     * The cache is invalidated by every mutation of the anchor list or the
+     * mast, so the two entry points always see the same frame.
      */
     @Nullable
     public SailGeometry.SailFrame getSailFrame() {
