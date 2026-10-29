@@ -3,9 +3,12 @@ package dev.sailworks.client;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.sailworks.content.controller.SailControllerBlockEntity;
-import dev.sailworks.sail.SailGeometry;
-import dev.sailworks.sail.SailGeometry.Point2;
 import dev.sailworks.sail.SailGeometry.SailFrame;
+import dev.sailworks.sail.SailMesh;
+import dev.sailworks.sail.SailMesh.Mesh;
+import dev.sailworks.sail.SailMesh.SolidQuery;
+import dev.sailworks.sail.SailMesh.Triangle;
+import dev.sailworks.sail.SailMesh.Vertex;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
@@ -13,33 +16,28 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
+import java.util.Map;
+import java.util.WeakHashMap;
 
 /**
- * Draws the sail as a cloth sheet.
+ * Draws the sail.
  *
- * <p>Everything is computed in block-relative coordinates: the controller's
- * block corner is the origin of the pose stack, so {@link #ORIGIN} is its
- * centre. The block entity supplies a {@link SailFrame} in the same frame, so
- * the maths is identical inside a Sable sub-level and in the overworld.
+ * <p>The mesh itself is built by {@link SailMesh}, which knows nothing about
+ * rendering; this class only turns its (a, b, offset) vertices into positions
+ * and pushes them into a buffer. Keeping the two apart is what makes the cloth
+ * testable outside a game.
  *
- * <p>Shape:
- * <ul>
- *   <li>the frame's axis is the furling yard;</li>
- *   <li>the outline is the convex hull of the anchors projected onto the fitted
- *       sail plane, so at full unfurl the cloth's corners sit on the anchor
- *       blocks instead of near them;</li>
- *   <li>the sheet is a radial mesh (centre to outline in {@link #RINGS} steps)
- *       rather than one fan of huge triangles, which is what keeps the surface
- *       continuous when the cloth bellies;</li>
- *   <li>the belly is zero on the outline so the edge stays attached, and
- *       {@code sin(pi * s)} across the sheet so the head and foot lie flat;</li>
- *   <li>furling scales the "away from the yard" coordinate, so the sheet rolls
- *       up towards the yard without changing shape.</li>
- * </ul>
+ * <p>Positions are block-relative: the block entity renderer's pose stack is
+ * already at the controller's block corner, so the frame origin (the mast, or
+ * the controller itself when no mast is bound) is expressed as an offset from
+ * that corner. Nothing here assumes the overworld, which is why the same code
+ * draws a sail in a Sable sub-level.
  */
 public class SailControllerRenderer implements BlockEntityRenderer<SailControllerBlockEntity> {
 
@@ -47,14 +45,11 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static final ResourceLocation CLOTH =
             ResourceLocation.fromNamespaceAndPath("sailworks", "textures/block/sail_cloth.png");
 
-    /** Block-relative position of the controller's centre. */
-    private static final Vec3 ORIGIN = new Vec3(0.5, 0.5, 0.5);
-
     /**
      * Blocks of sail per texture repeat. The canvas tile is 32 pixels with a
      * panel seam every half tile, so two blocks per repeat puts a seam every
-     * block — the panel width a real sail would have — and keeps the weave
-     * the same physical size no matter how large the sail is.
+     * block — the panel width a real sail would have — and keeps the weave the
+     * same physical size no matter how large the sail is.
      *
      * <p>This relies on the texture wrapping (GL_REPEAT, the default for
      * textures Minecraft loads directly), not on the block atlas.
@@ -67,23 +62,43 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     /** Below this unfurl the sheet is invisible and only the roll is drawn. */
     private static final float MIN_VISIBLE_UNFURL = 0.02f;
 
-    /** Radial subdivisions from the sheet centre to the outline. */
-    private static final int RINGS = 4;
+    /**
+     * Unfurl change that forces a mesh rebuild. The client chaser moves the
+     * value every frame, while a rebuild costs block lookups for the routing,
+     * so the mesh is allowed to lag by at most one hundredth of the travel.
+     */
+    private static final float REBUILD_EPSILON = 0.01f;
+
+    /**
+     * Mesh cache, one entry per controller.
+     *
+     * <p>A block entity renderer is a singleton shared by every controller in
+     * the world, so the cache cannot live in a field on this class. Weak keys
+     * mean a controller that unloads can be collected; {@link
+     * SailControllerBlockEntity} does not override {@code equals}, so the map
+     * keys are identities.
+     */
+    private final Map<SailControllerBlockEntity, Cached> cache = new WeakHashMap<>();
 
     /** Renderer provider signature requires a context constructor. */
     public SailControllerRenderer(BlockEntityRendererProvider.Context context) {
     }
 
+    /** One cached mesh and the inputs it was built from. */
+    private record Cached(SailFrame frame, Vec3 origin, float unfurl, Mesh mesh) {
+    }
+
     /**
      * The sail is much larger than the controller block, so the vanilla
      * one-block bounds would cull the sheet the moment the controller leaves the
-     * frustum while the cloth is still on screen. Cover the controller, every
-     * bound anchor and a margin for the belly and the yard overhang.
+     * frustum while the cloth is still on screen. Cover the controller, the
+     * mast, every bound anchor and a margin for the belly and the yard overhang.
      */
     @Override
     public AABB getRenderBoundingBox(SailControllerBlockEntity be) {
         BlockPos origin = be.getBlockPos();
         AABB box = new AABB(origin);
+        box = box.minmax(new AABB(be.getFrameOrigin()));
         for (BlockPos anchor : be.getAnchors()) {
             box = box.minmax(new AABB(anchor));
         }
@@ -98,103 +113,126 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             return;
         }
 
+        Vec3 origin = frameOriginLocal(be);
+        float unfurl = be.getClientUnfurl(partialTick);
+        Mesh mesh = meshFor(be, frame, origin, unfurl);
+
         VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
         PoseStack.Pose pose = poseStack.last();
+
+        if (unfurl < MIN_VISIBLE_UNFURL || mesh.isEmpty()) {
+            drawRoll(consumer, pose, frame, origin, be.getDyeColor(), packedLight, packedOverlay);
+            return;
+        }
 
         // Dyeing multiplies the light canvas texture, so the weave survives.
         DyeColor dye = be.getDyeColor();
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
-
-        float unfurl = be.getClientUnfurl(partialTick);
-        if (unfurl < MIN_VISIBLE_UNFURL) {
-            drawRoll(consumer, pose, frame, rgb, packedLight, packedOverlay);
-            return;
-        }
-        drawSheet(consumer, pose, frame, unfurl, rgb, packedLight, packedOverlay);
+        drawSheet(consumer, pose, frame, origin, mesh, rgb, packedLight, packedOverlay);
         // The yard is a spar, not cloth: it keeps the plain texture.
-        drawYard(consumer, pose, frame, packedLight, packedOverlay);
+        drawYard(consumer, pose, frame, origin, packedLight, packedOverlay);
+    }
+
+    // ------------------------------------------------------------------
+    // Mesh cache
+    // ------------------------------------------------------------------
+
+    /**
+     * The frame origin as an offset from the controller's block corner, which
+     * is where the pose stack already sits.
+     */
+    private static Vec3 frameOriginLocal(SailControllerBlockEntity be) {
+        return Vec3.atCenterOf(be.getFrameOrigin()).subtract(Vec3.atLowerCornerOf(be.getBlockPos()));
+    }
+
+    /**
+     * Returns the cached mesh, rebuilding it when the sail, the origin or the
+     * unfurl value has moved far enough to matter.
+     */
+    private Mesh meshFor(SailControllerBlockEntity be, SailFrame frame, Vec3 origin, float unfurl) {
+        Cached cached = cache.get(be);
+        if (cached != null
+                && cached.frame() == frame
+                && cached.origin().equals(origin)
+                && Math.abs(cached.unfurl() - unfurl) < REBUILD_EPSILON) {
+            return cached.mesh();
+        }
+
+        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be));
+        cache.put(be, new Cached(frame, origin, unfurl, mesh));
+        return mesh;
+    }
+
+    /**
+     * Block test used to route the cloth around solid blocks.
+     *
+     * <p>The controller, the mast and the anchors are explicitly not solid:
+     * they are the points the cloth is tied to, and treating them as obstacles
+     * would peel the sail off its own attachments. Everything else in the
+     * level is fair game, which is what lets a sail built through a railing or
+     * a bowsprit wrap around it instead of disappearing inside it.
+     */
+    private SolidQuery solidQuery(SailControllerBlockEntity be) {
+        Level level = be.getLevel();
+        Vec3 worldOrigin = Vec3.atCenterOf(be.getFrameOrigin());
+        List<BlockPos> anchors = be.getAnchors();
+        BlockPos controller = be.getBlockPos();
+        BlockPos mast = be.getMast();
+        if (level == null) {
+            return SailMesh.OPEN_AIR;
+        }
+        return framePoint -> {
+            BlockPos pos = BlockPos.containing(worldOrigin.add(framePoint));
+            if (pos.equals(controller) || pos.equals(mast) || anchors.contains(pos)) {
+                return false;
+            }
+            if (!level.isLoaded(pos)) {
+                return false;
+            }
+            BlockState state = level.getBlockState(pos);
+            return state.isSolidRender(level, pos);
+        };
     }
 
     // ------------------------------------------------------------------
     // Sheet
     // ------------------------------------------------------------------
 
-    private static void drawSheet(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, float unfurl,
-                                  int rgb, int light, int overlay) {
-        List<Point2> hull = frame.hull();
-        int count = hull.size();
-        if (count < SailGeometry.MIN_ANCHORS) {
-            return;
+    private static void drawSheet(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
+                                  Vec3 origin, Mesh mesh, int rgb, int light, int overlay) {
+        List<Vertex> vertices = mesh.vertices();
+        for (Triangle triangle : mesh.triangles()) {
+            vertex(consumer, pose, frame, origin, vertices.get(triangle.i0()), rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, vertices.get(triangle.i1()), rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, vertices.get(triangle.i2()), rgb, light, overlay);
         }
-
-        // Centre of the outline in (a, b) space; the radial mesh starts there.
-        double centreA = 0.0;
-        double centreB = 0.0;
-        for (Point2 point : hull) {
-            centreA += point.x();
-            centreB += point.y();
-        }
-        centreA /= count;
-        centreB /= count;
-        Point2 centre = new Point2(centreA, centreB);
-
-        // ring[r][i] is the point at fraction r/RINGS from the centre towards
-        // hull vertex i. Ring 0 is the centre itself (all spokes meet there).
-        Point2[][] ring = new Point2[RINGS + 1][count];
-        for (int r = 1; r <= RINGS; r++) {
-            double t = (double) r / RINGS;
-            for (int i = 0; i < count; i++) {
-                ring[r][i] = lerp(centre, hull.get(i), t);
-            }
-        }
-
-        // Fan from the centre to the first ring.
-        for (int i = 0; i < count; i++) {
-            int j = (i + 1) % count;
-            triangle(consumer, pose, frame, centre, ring[1][i], ring[1][j], unfurl,
-                    true, true, true, rgb, light, overlay);
-        }
-
-        // Annuli out to (but not including) the outline. The outline itself has
-        // no belly, so the cloth edge stays on the anchor blocks.
-        for (int r = 1; r < RINGS; r++) {
-            for (int i = 0; i < count; i++) {
-                int j = (i + 1) % count;
-                Point2 innerI = ring[r][i];
-                Point2 innerJ = ring[r][j];
-                Point2 outerI = ring[r + 1][i];
-                Point2 outerJ = ring[r + 1][j];
-                boolean outerBelly = r + 1 < RINGS;
-                triangle(consumer, pose, frame, innerI, innerJ, outerJ, unfurl,
-                        true, true, outerBelly, rgb, light, overlay);
-                triangle(consumer, pose, frame, innerI, outerJ, outerI, unfurl,
-                        true, outerBelly, outerBelly, rgb, light, overlay);
-            }
-        }
-    }
-
-    private static Point2 lerp(Point2 from, Point2 to, double t) {
-        return new Point2(from.x() + (to.x() - from.x()) * t, from.y() + (to.y() - from.y()) * t);
     }
 
     // ------------------------------------------------------------------
     // Yard and roll
     // ------------------------------------------------------------------
 
-    /** The rolled-up sail: a thin prism lying along the rotation axis. */
+    /**
+     * The rolled-up sail: a thin prism lying along the yard.
+     *
+     * <p>The roll sits at {@code minB}, the same line the cloth furls towards,
+     * so a partly furled sail and a fully furled one agree about where the yard
+     * is.
+     */
     private static void drawRoll(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                                 int rgb, int light, int overlay) {
-        Vec3 base = ORIGIN.add(frame.point(frame.minA(), 0.0, 0.0));
+                                 Vec3 origin, DyeColor dye, int light, int overlay) {
+        int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
+        Vec3 base = origin.add(frame.point(frame.minA(), frame.minB(), 0.0));
         Vec3 along = frame.axis().scale(frame.width());
         Vec3 side = frame.down().scale(0.09);
         Vec3 up = frame.normal().scale(0.09);
         box(consumer, pose, base, along, side, up, frame.normal(), rgb, light, overlay);
     }
 
-    /** A visible rod along the yard so an empty controller still reads as a mast head. */
+    /** A visible rod along the yard so the sail reads as rigged even when furled. */
     private static void drawYard(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                                 int light, int overlay) {
-        Vec3 base = ORIGIN.add(frame.point(frame.minA() - 0.2, 0.0, 0.0));
+                                 Vec3 origin, int light, int overlay) {
+        Vec3 base = origin.add(frame.point(frame.minA() - 0.2, frame.minB(), 0.0));
         Vec3 along = frame.axis().scale(frame.width() + 0.4);
         Vec3 side = frame.down().scale(0.05);
         Vec3 up = frame.normal().scale(0.05);
@@ -224,15 +262,6 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     // Vertex helpers
     // ------------------------------------------------------------------
 
-    private static void triangle(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                                 Point2 a, Point2 b, Point2 c, float unfurl,
-                                 boolean bellyA, boolean bellyB, boolean bellyC,
-                                 int rgb, int light, int overlay) {
-        vertex(consumer, pose, frame, a, unfurl, bellyA, rgb, light, overlay);
-        vertex(consumer, pose, frame, b, unfurl, bellyB, rgb, light, overlay);
-        vertex(consumer, pose, frame, c, unfurl, bellyC, rgb, light, overlay);
-    }
-
     private static void quad(VertexConsumer consumer, PoseStack.Pose pose,
                              Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, int rgb, int light, int overlay) {
         float[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
@@ -245,34 +274,17 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     /**
      * One cloth vertex.
      *
-     * @param belly whether the point follows the billow profile; the outline
-     *              passes {@code false} so the edge stays on its anchor
+     * <p>Texture coordinates are in blocks of canvas, anchored at the frame's
+     * minimum so they stay positive for the common case where the hull spans
+     * both sides of the origin. They are not normalised to the sheet: the cloth
+     * weave must not stretch when the sail is made larger.
      */
-    private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                               Point2 point, float unfurl, boolean belly,
-                               int rgb, int light, int overlay) {
-        double a = point.x();
-        double b = point.y();
-        double offset = 0.0;
-        if (belly) {
-            // Soft belly: flat at the yard and at the foot, widest in between.
-            offset = Math.sin(Math.PI * frame.heightFraction(b)) * frame.bulge() * unfurl;
-        }
-        Vec3 position = ORIGIN.add(frame.point(a, b * unfurl, offset));
-        vertex(consumer, pose, position, frame.normal(), rgb, light, overlay,
-                uv(a, b, frame));
-    }
-
-    /**
-     * Texture coordinates in blocks of canvas. Constants, not fractions of the
-     * sheet: the weave must not stretch when the sail is large, and anchoring
-     * both axes at the frame's minimum keeps them positive for the common
-     * case, where the hull spans both sides of the controller.
-     */
-    private static float[] uv(double a, double b, SailFrame frame) {
-        return new float[]{
-                (float) ((a - frame.minA()) / TEXTURE_BLOCKS),
-                (float) ((b - frame.minB()) / TEXTURE_BLOCKS)};
+    private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
+                               Vertex vertex, int rgb, int light, int overlay) {
+        Vec3 position = origin.add(frame.point(vertex.a(), vertex.b(), vertex.offset()));
+        float u = (float) ((vertex.a() - frame.minA()) / TEXTURE_BLOCKS);
+        float v = (float) ((vertex.b() - frame.minB()) / TEXTURE_BLOCKS);
+        vertex(consumer, pose, position, frame.normal(), rgb, light, overlay, new float[]{u, v});
     }
 
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 position, Vec3 normal,

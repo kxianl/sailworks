@@ -9,6 +9,7 @@ Writes:
   src/main/resources/assets/sailworks/textures/block/sail_cloth.png
   src/main/resources/assets/sailworks/textures/block/sail_controller_side.png
   src/main/resources/assets/sailworks/textures/block/sail_controller_face.png
+  src/main/resources/assets/sailworks/textures/block/sail_mast.png
   src/main/resources/assets/sailworks/textures/item/sail_link.png
 
 The cloth tile is 32x32 and repeats once per two blocks in both directions, so
@@ -142,6 +143,26 @@ def controller_face_pixel(x: int, y: int) -> tuple[int, int, int]:
     return plank_pixel(x, y)
 
 
+def mast_pixel(x: int, y: int) -> tuple[int, int, int]:
+    """Mast head seen from above: a plank cap with a brass sheave and a slot.
+
+    The slot is drawn as a dark band across the middle, the same axis the yard
+    crosses on, so placing two mast heads in a row already reads as a topmast.
+    """
+    radius = math.hypot(x - 7.5, y - 7.5)
+    if radius < 1.7:
+        return clamp(SOCKET, noise(x, y))
+    if radius < 2.5:
+        return clamp(BRASS_DARK, noise(x, y))
+    if radius < 4.1:
+        # Highlight the upper-left arc so the sheave reads as a rounded drum
+        # under the game's flat block lighting.
+        return clamp(BRASS_LIGHT if x + y < 13 else BRASS, noise(x, y))
+    if radius < 5.3:
+        return clamp(IRON_DARK, noise(x, y))
+    return plank_pixel(x, y)
+
+
 def link_pixel(x: int, y: int):
     """A rope with a brass ring; returns None for transparent pixels."""
     # Rope runs corner to corner.
@@ -201,6 +222,9 @@ def main() -> None:
 
     write_png(ASSETS / "block/sail_controller_face.png",
               opaque(grid(16, controller_face_pixel)))
+
+    write_png(ASSETS / "block/sail_mast.png",
+              opaque(grid(16, mast_pixel)))
 
     link = grid(16, lambda x, y: link_pixel(x, y) or (0, 0, 0, 0))
     write_png(ASSETS / "item/sail_link.png", link)

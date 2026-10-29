@@ -19,6 +19,9 @@ public final class SailworksItems {
     public static final DeferredItem<BlockItem> SAIL_CONTROLLER =
             ITEMS.registerSimpleBlockItem(SailworksBlocks.SAIL_CONTROLLER);
 
+    public static final DeferredItem<BlockItem> SAIL_MAST =
+            ITEMS.registerSimpleBlockItem(SailworksBlocks.SAIL_MAST);
+
     /**
      * One link per player is the intended flow (select, then commit), and the
      * selection is stack state, so a single non-stackable item is correct

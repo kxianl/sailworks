@@ -1,6 +1,10 @@
 import dev.sailworks.sail.SailGeometry;
 import dev.sailworks.sail.SailGeometry.Point2;
 import dev.sailworks.sail.SailGeometry.SailFrame;
+import dev.sailworks.sail.SailMesh;
+import dev.sailworks.sail.SailMesh.Mesh;
+import dev.sailworks.sail.SailMesh.Triangle;
+import dev.sailworks.sail.SailMesh.Vertex;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.List;
@@ -110,10 +114,142 @@ public final class GeometryCheck {
                 new Point2(0, 0), new Point2(2, 0), new Point2(0, 2)));
         check("triangle hull keeps three points", hull.size() == 3, hull.size());
 
+        checkMesh(horizontal);
+        checkRouting(horizontal);
+
         System.out.println(failures == 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
         if (failures != 0) {
             System.exit(1);
         }
+    }
+
+    /**
+     * The cloth mesh has to be a triangulation of the hull: covered exactly
+     * once (no holes, no doubled triangles), no degenerate triangles, all
+     * triangles small, and the outline still sitting on the anchors.
+     *
+     * <p>The "covered exactly once" check is the one that matters: the sum of
+     * the projected triangle areas can only equal the hull area if nothing is
+     * missing and nothing is drawn twice, which is exactly the failure the
+     * first radial mesh showed in game.
+     */
+    private static void checkMesh(SailFrame frame) {
+        if (frame == null) {
+            check("mesh: frame available", false, null);
+            return;
+        }
+
+        Mesh mesh = SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR);
+        check("mesh: builds", !mesh.isEmpty(), mesh.triangles().size());
+
+        double covered = 0.0;
+        double smallest = Double.MAX_VALUE;
+        double longestEdge = 0.0;
+        for (Triangle triangle : mesh.triangles()) {
+            Vertex v0 = mesh.vertices().get(triangle.i0());
+            Vertex v1 = mesh.vertices().get(triangle.i1());
+            Vertex v2 = mesh.vertices().get(triangle.i2());
+            double area = projectedArea(v0, v1, v2);
+            covered += area;
+            smallest = Math.min(smallest, area);
+            longestEdge = Math.max(longestEdge,
+                    Math.max(distance(v0, v1), Math.max(distance(v1, v2), distance(v2, v0))));
+        }
+
+        check("mesh: covers the hull exactly once",
+                Math.abs(covered - frame.area()) < 1e-6 * Math.max(1.0, frame.area()),
+                covered + " vs " + frame.area());
+        check("mesh: no degenerate triangle", smallest > 1e-9, smallest);
+        check("mesh: every edge is short", longestEdge <= SailMesh.MAX_EDGE * 1.5, longestEdge);
+        check("mesh: outline is subdivided", mesh.spokes() >= 12, mesh.spokes());
+        check("mesh: radius is subdivided", mesh.rings() >= 3, mesh.rings());
+
+        boolean outlineOnAnchors = true;
+        int outlineStart = mesh.rings() * mesh.spokes();
+        for (int i = outlineStart; i < mesh.vertices().size(); i++) {
+            Vertex vertex = mesh.vertices().get(i);
+            if (Math.abs(vertex.offset()) > 1e-9
+                    || distanceToHull(frame, vertex.a(), vertex.b()) > 1e-9) {
+                outlineOnAnchors = false;
+                break;
+            }
+        }
+        check("mesh: outline stays on the anchor hull", outlineOnAnchors, null);
+
+        // Furling pulls the cloth towards the yard: every point has to end up
+        // between the yard line and half way down, never past it.
+        Mesh half = SailMesh.build(frame, 0.5f, SailMesh.OPEN_AIR);
+        double lowest = Double.MAX_VALUE;
+        double highest = -Double.MAX_VALUE;
+        for (Vertex vertex : half.vertices()) {
+            lowest = Math.min(lowest, vertex.b());
+            highest = Math.max(highest, vertex.b());
+        }
+        double expectedHighest = frame.minB() + (frame.maxB() - frame.minB()) * 0.5;
+        check("mesh: furling collapses towards the yard",
+                Math.abs(lowest - frame.minB()) < 1e-9 && Math.abs(highest - expectedHighest) < 1e-9,
+                lowest + ".." + highest);
+    }
+
+    /**
+     * A vertex that lands inside a solid block must be pushed out along the
+     * normal. The slab below covers the middle of the square sail, so a mesh
+     * that ignores obstacles leaves dozens of vertices inside it.
+     */
+    private static void checkRouting(SailFrame frame) {
+        if (frame == null) {
+            check("routing: frame available", false, null);
+            return;
+        }
+        SailMesh.SolidQuery slab = point -> point.z > -0.5 && point.z < 0.5
+                && point.x > -1.0 && point.x < 1.0
+                && point.y < -0.6 && point.y > -3.0;
+
+        Mesh routed = SailMesh.build(frame, 1.0f, slab);
+        int inside = 0;
+        for (Vertex vertex : routed.vertices()) {
+            if (slab.isSolid(frame.point(vertex.a(), vertex.b(), vertex.offset()))) {
+                inside++;
+            }
+        }
+        check("routing: cloth avoids a block in its plane", inside == 0, inside);
+        check("routing: outline is pinned, not routed",
+                routed.vertices().size() == SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR)
+                        .vertices().size(), null);
+    }
+
+    /** Area of a triangle projected onto the (a, b) plane, blocks squared. */
+    private static double projectedArea(Vertex a, Vertex b, Vertex c) {
+        return Math.abs((b.a() - a.a()) * (c.b() - a.b()) - (c.a() - a.a()) * (b.b() - a.b())) * 0.5;
+    }
+
+    private static double distance(Vertex a, Vertex b) {
+        return Math.sqrt(Math.pow(b.a() - a.a(), 2) + Math.pow(b.b() - a.b(), 2)
+                + Math.pow(b.offset() - a.offset(), 2));
+    }
+
+    /** Shortest distance from an (a, b) point to the hull outline, in blocks. */
+    private static double distanceToHull(SailFrame frame, double x, double y) {
+        List<Point2> hull = frame.hull();
+        double best = Double.MAX_VALUE;
+        for (int i = 0; i < hull.size(); i++) {
+            Point2 from = hull.get(i);
+            Point2 to = hull.get((i + 1) % hull.size());
+            best = Math.min(best, distanceToSegment(x, y, from, to));
+        }
+        return best;
+    }
+
+    private static double distanceToSegment(double x, double y, Point2 from, Point2 to) {
+        double dx = to.x() - from.x();
+        double dy = to.y() - from.y();
+        double lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared < 1e-12) {
+            return Math.hypot(x - from.x(), y - from.y());
+        }
+        double t = ((x - from.x()) * dx + (y - from.y()) * dy) / lengthSquared;
+        t = Math.max(0.0, Math.min(1.0, t));
+        return Math.hypot(x - (from.x() + dx * t), y - (from.y() + dy * t));
     }
 
     /**

@@ -161,12 +161,6 @@ public final class SailGeometry {
         public Vec3 point(double a, double b, double normalOffset) {
             return axis.scale(a).add(down.scale(b)).add(normal.scale(normalOffset));
         }
-
-        /** {@code b} normalised to 0 at the yard side and 1 at the far edge. */
-        public double heightFraction(double b) {
-            double span = maxB - minB;
-            return span < 1.0e-9 ? 0.0 : Math.min(1.0, Math.max(0.0, (b - minB) / span));
-        }
     }
 
     /**

@@ -13,7 +13,6 @@ import net.createmod.catnip.animation.LerpedFloat;
 import net.createmod.catnip.lang.Lang;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Direction;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -77,6 +76,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     /** Ticks between cloth rustles while the sheet is moving (~0.6 s). */
     private static final int RUSTLE_INTERVAL = 12;
 
+    /** Physics failures between log lines; see {@link #reportPhysicsFailure}. */
+    private static final int PHYSICS_FAILURE_COOLDOWN = 200;
+
     private float unfurl;
     private float lastSyncedUnfurl;
 
@@ -86,8 +88,24 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     private double pendingProbeImpulse;
     private int probeLogTicks;
 
+    /** Remaining physics failures to swallow before the next log line. */
+    private int physicsFailureCooldown;
+
     /** Bound anchor blocks, in the controller's block space. At most MAX_ANCHORS. */
     private final List<BlockPos> anchors = new ArrayList<>();
+
+    /**
+     * Bound mast head, or {@code null} to hang the sail from the controller.
+     *
+     * <p>The mast is only a reference point: it carries no state and no
+     * kinetic connection. It matters because the cloth furls towards the yard,
+     * and the yard is the line through the mast, not necessarily a line
+     * through the controller. Both ends of that line are stored in the same
+     * block space as the anchors, for the same reason: the controller is the
+     * only place sail state lives.
+     */
+    @Nullable
+    private BlockPos mast;
 
     /** Revalidation runs every second: bound anchors can be broken. */
     private int anchorCheckCountdown;
@@ -190,6 +208,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             anchorTags.add(LongTag.valueOf(anchor.asLong()));
         }
         tag.put("Anchors", anchorTags);
+        if (mast != null) {
+            tag.putLong("Mast", mast.asLong());
+        }
         if (dye != null) {
             tag.putString("Dye", dye.getSerializedName());
         }
@@ -205,6 +226,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         for (int i = 0; i < anchorTags.size(); i++) {
             anchors.add(BlockPos.of(((LongTag) anchorTags.get(i)).getAsLong()));
         }
+        mast = tag.contains("Mast") ? BlockPos.of(tag.getLong("Mast")) : null;
         // byName returns the fallback (null) for an unknown name, which is what
         // an old save or a removed colour should degrade to.
         dye = tag.contains("Dye") ? DyeColor.byName(tag.getString("Dye"), null) : null;
@@ -273,24 +295,78 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         return anchors.size();
     }
 
+    /**
+     * Binds the mast head the sail hangs from.
+     *
+     * <p>Server only, and validated the same way as an anchor: wrong block in
+     * the controller's own space, or too far away, means the binding is
+     * refused rather than stored and discovered later.
+     *
+     * @return true if the mast is now bound to {@code candidate}
+     */
+    public boolean bindMast(BlockPos candidate) {
+        if (level == null || level.isClientSide) {
+            return false;
+        }
+        BlockPos pos = candidate.immutable();
+        if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_MAST.get()) && level.isLoaded(pos)) {
+            return false;
+        }
+        double maxSpan = SailworksConfig.MAX_SPAN.get();
+        if (distSqr(worldPosition, pos) > maxSpan * maxSpan) {
+            return false;
+        }
+        if (pos.equals(mast)) {
+            return true;
+        }
+        mast = pos;
+        invalidateFrame();
+        setChanged();
+        sendData();
+        return true;
+    }
+
+    /** The bound mast head, or {@code null} when the sail hangs from the controller. */
+    @Nullable
+    public BlockPos getMast() {
+        return mast;
+    }
+
+    /**
+     * The point the sail frame is measured from, and the line it furls towards.
+     *
+     * <p>The mesh, the renderer and every (a, b) coordinate use this as their
+     * origin, so binding a mast moves the whole sail without touching the
+     * anchors.
+     */
+    public BlockPos getFrameOrigin() {
+        return mast != null ? mast : worldPosition;
+    }
+
     /** Drops every binding. The anchors themselves are untouched. */
     public void unbindAll() {
         if (anchors.isEmpty()) {
             return;
         }
         anchors.clear();
+        mast = null;
         invalidateFrame();
         setChanged();
         sendData();
     }
 
-    /** Drops anchors that no longer exist. Unloaded chunks are left alone. */
+    /** Drops anchors and a mast that no longer exist. Unloaded chunks are left alone. */
     private void revalidateAnchors() {
-        if (anchors.isEmpty()) {
+        if (anchors.isEmpty() && mast == null) {
             return;
         }
         boolean changed = anchors.removeIf(pos -> level.isLoaded(pos)
                 && !level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get()));
+        if (mast != null && level.isLoaded(mast)
+                && !level.getBlockState(mast).is(SailworksBlocks.SAIL_MAST.get())) {
+            mast = null;
+            changed = true;
+        }
         if (changed) {
             invalidateFrame();
             setChanged();
@@ -343,10 +419,17 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             return cachedFrame;
         }
         frameValid = true;
-        Vec3 origin = Vec3.atCenterOf(worldPosition);
-        List<Vec3> offsets = new ArrayList<>(anchors.size());
+        Vec3 origin = Vec3.atCenterOf(getFrameOrigin());
+        List<Vec3> offsets = new ArrayList<>(anchors.size() + 1);
         for (BlockPos anchor : anchors) {
             offsets.add(Vec3.atCenterOf(anchor).subtract(origin));
+        }
+        if (mast != null) {
+            // The mast is part of the outline, not just the origin: a sail
+            // hangs from the yard, so the cloth has to reach up to the mast
+            // even when every anchor is below it. Its offset is zero because
+            // the mast *is* the origin.
+            offsets.add(Vec3.ZERO);
         }
         cachedFrame = SailGeometry.fit(axis(), offsets);
         return cachedFrame;
@@ -432,6 +515,13 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                 .style(anchorCount < SailGeometry.MIN_ANCHORS ? ChatFormatting.RED : ChatFormatting.GRAY)
                 .forGoggles(tooltip, 1);
 
+        // Which point the sail is measured from matters as soon as a sail has
+        // more than one possible yard, so the goggles say it outright.
+        Lang.builder(Sailworks.MOD_ID)
+                .translate(mast != null ? "goggles.mast_bound" : "goggles.mast_none")
+                .style(ChatFormatting.GRAY)
+                .forGoggles(tooltip, 1);
+
         if (anchorCount < SailGeometry.MIN_ANCHORS) {
             // No polygon, no sail: say how to fix it instead of printing 0.0.
             Lang.builder(Sailworks.MOD_ID)
@@ -476,56 +566,95 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         setChanged();
     }
 
+    /**
+     * Sable's per-sub-level physics callback.
+     *
+     * <p>Everything this method does is wrapped: it runs inside Sable's physics
+     * step, where an exception does not just lose this sail, it can take the
+     * whole sub-level with it. A sail that fails to push is a bug report; a
+     * sail that fails to push and takes the ship is a lost world.
+     */
     @Override
     public void sable$physicsTick(ServerSubLevel subLevel, RigidBodyHandle body, double dt) {
         if (level == null || level.isClientSide) {
             return;
         }
+        try {
+            if (!body.isValid()) {
+                return;
+            }
 
-        if (SailworksConfig.PROBE_LOG_PHYSICS.get() && --probeLogTicks <= 0) {
-            probeLogTicks = 20;
-            // The no-arg accessor is deprecated in Sable 2.0.4; the dest-form
-            // overload reuses one vector instead of allocating per log line.
-            Vector3d velocity = body.getLinearVelocity(new Vector3d());
-            LOGGER.info("[sailworks/probe] blockPos={} subLevel={} velocity={} unfurl={} rpm={}",
-                    worldPosition, subLevel.getName(), velocity, unfurl, getSpeed());
+            if (SailworksConfig.PROBE_LOG_PHYSICS.get() && --probeLogTicks <= 0) {
+                probeLogTicks = 20;
+                // The no-arg accessor is deprecated in Sable 2.0.4; the
+                // dest-form overload reuses one vector instead of allocating
+                // per log line.
+                Vector3d velocity = body.getLinearVelocity(new Vector3d());
+                LOGGER.info("[sailworks/probe] blockPos={} subLevel={} velocity={} unfurl={} rpm={}",
+                        worldPosition, subLevel.getName(), velocity, unfurl, getSpeed());
+            }
+
+            applySailThrust(body, dt);
+            applyPendingProbe(body);
+        } catch (RuntimeException failure) {
+            reportPhysicsFailure(failure);
         }
+    }
 
-        applySailThrust(body, dt);
+    /**
+     * Logs a physics failure without flooding the log.
+     *
+     * <p>The cooldown counts failures, not ticks, so a persistent bug is
+     * reported once every {@link #PHYSICS_FAILURE_COOLDOWN} occurrences while a
+     * one-off is still visible.
+     */
+    private void reportPhysicsFailure(RuntimeException failure) {
+        if (physicsFailureCooldown > 0) {
+            physicsFailureCooldown--;
+            return;
+        }
+        physicsFailureCooldown = PHYSICS_FAILURE_COOLDOWN;
+        LOGGER.error("Sail physics tick failed at {}; thrust suppressed until it recovers",
+                worldPosition, failure);
+    }
 
+    /**
+     * The M1 probe, kept out of the real thrust path.
+     *
+     * <p>Deliberately a pure linear impulse: the probe exists to prove that a
+     * force reaching the sub-level moves it in the expected direction, not to
+     * prove that a point of application is right.
+     */
+    private void applyPendingProbe(RigidBodyHandle body) {
         if (pendingProbeImpulse == 0.0) {
             return;
         }
-
-        Direction facing = getBlockState().getValue(SailControllerBlock.FACING);
-        Vec3 normal = Vec3.atLowerCornerOf(facing.getNormal());
-        Vector3d impulse = new Vector3d(normal.x, normal.y, normal.z).mul(pendingProbeImpulse);
-        // Assumption under test: the point is in sub-level (plot) coordinates,
-        // which is what BlockEntity#getBlockPos reports for a sub-level block.
-        Vector3d point = new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5,
-                worldPosition.getZ() + 0.5);
-
-        body.applyImpulseAtPoint(impulse, point);
-        LOGGER.info("[sailworks/probe] impulse={} point={} blockPos={}", impulse, point, worldPosition);
+        Vector3d impulse = normalVector().mul(pendingProbeImpulse);
         pendingProbeImpulse = 0.0;
+        if (!isFinite(impulse)) {
+            return;
+        }
+        body.applyLinearImpulse(impulse);
+        LOGGER.info("[sailworks/probe] linear impulse={} blockPos={}", impulse, worldPosition);
     }
 
     /**
      * Pushes the sub-level along the sail normal.
      *
-     * <p>Units: {@code thrustPerBlockArea} is newtons per block of enclosed area,
-     * so the force is {@code N} and the impulse handed to Sable is {@code N*s}
-     * ({@code force * dt}). The point of application is the controller, i.e. the
-     * sail pulls on its own mast, which keeps the torque sensible instead of
-     * pretending the whole hull is pushed at one spot.
+     * <p>Units: {@code thrustPerBlockArea} is newtons per block of enclosed
+     * area, so the force is {@code N} and the impulse handed to Sable is
+     * {@code N*s} ({@code force * dt}).
      *
-     * <p>Both the point and the direction are expressed in sub-level (plot)
-     * coordinates, the same frame {@link #worldPosition} lives in. The M1 probe
-     * exists to confirm that assumption in game; until it is confirmed, thrust
-     * stays behind {@link SailworksConfig#ENABLE_THRUST}.
+     * <p>Force is applied at the body's centre of mass, through {@link
+     * RigidBodyHandle#applyLinearImpulse}. That is a deliberate simplification:
+     * {@code applyImpulseAtPoint} needs the point in the physics body's own
+     * frame, and a point given in the wrong frame does not fail loudly — it
+     * silently becomes a lever arm hundreds of blocks long, which spins a
+     * sub-level out of the world. Until the frame has been confirmed in game,
+     * the sail pushes without torque.
      */
     private void applySailThrust(RigidBodyHandle body, double dt) {
-        if (!SailworksConfig.ENABLE_THRUST.get() || dt <= 0.0) {
+        if (!SailworksConfig.ENABLE_THRUST.get() || dt <= 0.0 || !body.isValid()) {
             return;
         }
 
@@ -536,14 +665,26 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
         double force = Math.min(SailworksConfig.THRUST_PER_BLOCK_AREA.get() * frame.area() * unfurl,
                 SailworksConfig.MAX_THRUST.get());
-        if (force <= 1.0e-6) {
+        if (!(force > 1.0e-6) || !Double.isFinite(force)) {
             return;
         }
 
         Vector3d impulse = new Vector3d(frame.normal().x, frame.normal().y, frame.normal().z)
                 .mul(force * dt);
-        Vector3d point = new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5,
-                worldPosition.getZ() + 0.5);
-        body.applyImpulseAtPoint(impulse, point);
+        if (!isFinite(impulse)) {
+            return;
+        }
+        body.applyLinearImpulse(impulse);
+    }
+
+    /** The controller's facing as a unit vector: the direction the shaft points. */
+    private Vector3d normalVector() {
+        Vec3 normal = Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
+        return new Vector3d(normal.x, normal.y, normal.z);
+    }
+
+    /** Rejects NaN and infinity before they reach the physics engine. */
+    private static boolean isFinite(Vector3d vector) {
+        return Double.isFinite(vector.x) && Double.isFinite(vector.y) && Double.isFinite(vector.z);
     }
 }

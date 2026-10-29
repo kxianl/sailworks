@@ -20,6 +20,7 @@ public final class SailworksCreativeTabs {
                     .icon(() -> new ItemStack(SailworksItems.SAIL_CONTROLLER.get()))
                     .displayItems((params, output) -> {
                         output.accept(SailworksItems.SAIL_CONTROLLER.get());
+                        output.accept(SailworksItems.SAIL_MAST.get());
                         output.accept(SailworksItems.SAIL_ANCHOR.get());
                         output.accept(SailworksItems.SAIL_LINK.get());
                     })

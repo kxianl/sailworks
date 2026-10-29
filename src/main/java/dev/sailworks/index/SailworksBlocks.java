@@ -3,6 +3,7 @@ package dev.sailworks.index;
 import dev.sailworks.Sailworks;
 import dev.sailworks.content.anchor.SailAnchorBlock;
 import dev.sailworks.content.controller.SailControllerBlock;
+import dev.sailworks.content.mast.SailMastBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
@@ -26,6 +27,18 @@ public final class SailworksBlocks {
                     .mapColor(MapColor.METAL)
                     .strength(2.0f)
                     .sound(SoundType.METAL)
+                    .requiresCorrectToolForDrops()));
+
+    /**
+     * Mast head: the point the sail hangs from and furls towards.
+     * No block entity: all sail state lives on the controller.
+     */
+    public static final DeferredBlock<SailMastBlock> SAIL_MAST = BLOCKS.register(
+            "sail_mast",
+            () -> new SailMastBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.0f)
+                    .sound(SoundType.WOOD)
                     .requiresCorrectToolForDrops()));
 
     /**

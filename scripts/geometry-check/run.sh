@@ -27,6 +27,7 @@ mkdir -p "$OUT"
 # have nothing to do here and only print noise.
 "$JAVA_HOME/bin/javac" -Xlint:all -proc:none -d "$OUT" -cp "$CP" \
     src/main/java/dev/sailworks/sail/SailGeometry.java \
+    src/main/java/dev/sailworks/sail/SailMesh.java \
     scripts/geometry-check/GeometryCheck.java
 
 # Windows JDKs use ';' as the classpath separator, and Gradle already printed
