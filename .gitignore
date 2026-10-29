@@ -18,3 +18,6 @@ libs/compile/
 # OS
 Thumbs.db
 .DS_Store
+
+# Screenshots dropped in for bug reports
+*.png

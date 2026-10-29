@@ -135,7 +135,9 @@ public final class SailMesh {
             return Mesh.EMPTY;
         }
 
-        List<Point2> outline = subdivide(hull);
+        Subdivided subdivided = subdivide(hull);
+        List<Point2> outline = subdivided.points();
+        boolean[] pinned = subdivided.pinned();
         int spokes = outline.size();
 
         double centreA = 0.0;
@@ -184,11 +186,11 @@ public final class SailMesh {
             }
         }
 
-        route(frame, a, b, offset, spokes, rings, solid);
+        route(frame, a, b, offset, spokes, rings, pinned, solid);
         smooth(offset, spokes, rings);
         // The relaxation can drag a vertex back into the block it had just been
         // pushed out of, so routing runs once more, afterwards.
-        route(frame, a, b, offset, spokes, rings, solid);
+        route(frame, a, b, offset, spokes, rings, pinned, solid);
 
         List<Vertex> vertices = new ArrayList<>(rows * spokes);
         for (int k = 0; k < rows * spokes; k++) {
@@ -218,13 +220,24 @@ public final class SailMesh {
     }
 
     /**
+     * The outline, plus which of its points are anchor corners.
+     *
+     * @param points the outline, counter-clockwise
+     * @param pinned {@code pinned[i]} is true where {@code points[i]} is a hull
+     *               vertex, i.e. an anchor: those are the points that must not
+     *               move no matter what is in the way
+     */
+    private record Subdivided(List<Point2> points, boolean[] pinned) {
+    }
+
+    /**
      * Splits every hull edge so no segment exceeds {@link #MAX_EDGE}.
      *
      * <p>Also enforces {@link #MAX_SPOKES} by lengthening the target edge for
      * every edge, so a very large sail degrades to slightly coarser triangles
      * instead of an unbounded vertex count.
      */
-    private static List<Point2> subdivide(List<Point2> hull) {
+    private static Subdivided subdivide(List<Point2> hull) {
         int n = hull.size();
         double total = 0.0;
         for (int i = 0; i < n; i++) {
@@ -237,32 +250,45 @@ public final class SailMesh {
             target = total / MAX_SPOKES;
         }
 
-        List<Point2> outline = new ArrayList<>();
+        List<Point2> points = new ArrayList<>();
+        List<Boolean> pinned = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             Point2 from = hull.get(i);
             Point2 to = hull.get((i + 1) % n);
             double length = Math.hypot(to.x() - from.x(), to.y() - from.y());
             int segments = Math.max(1, (int) Math.ceil(length / target));
             // The end point belongs to the next edge, so only the interior
-            // points are emitted here.
+            // points are emitted here. s == 0 emits the hull vertex itself,
+            // which is the anchor corner and therefore pinned.
             for (int s = 0; s < segments; s++) {
-                outline.add(lerp(from, to, (double) s / segments));
+                points.add(lerp(from, to, (double) s / segments));
+                pinned.add(s == 0);
             }
         }
-        return outline;
+        boolean[] flags = new boolean[pinned.size()];
+        for (int i = 0; i < flags.length; i++) {
+            flags[i] = pinned.get(i);
+        }
+        return new Subdivided(points, flags);
     }
 
     /**
      * Pushes cloth vertices out of solid blocks along the sail normal.
      *
-     * <p>The outline ring is never moved: those vertices sit on the anchors and
-     * must stay there, and a sail attached at its corners has to accept that
-     * the anchor block itself is solid.
+     * <p>Anchor corners are pinned, everything else may move — including the
+     * rest of the outline. That asymmetry is the whole point: a sail is laced
+     * to its anchors but hangs free between them, so when a beam or a railing
+     * crosses the edge the cloth should bow around it rather than run straight
+     * through it. Only the corners have to touch their block exactly.
      */
     private static void route(SailFrame frame, double[] a, double[] b, double[] offset,
-                              int spokes, int rings, SolidQuery solid) {
-        for (int r = 0; r < rings; r++) {
+                              int spokes, int rings, boolean[] pinned, SolidQuery solid) {
+        for (int r = 0; r <= rings; r++) {
+            boolean outline = r == rings;
             for (int i = 0; i < spokes; i++) {
+                if (outline && pinned[i]) {
+                    continue;
+                }
                 int k = r * spokes + i;
                 offset[k] = routeOne(frame, a[k], b[k], offset[k], solid);
             }

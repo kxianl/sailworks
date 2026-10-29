@@ -51,20 +51,23 @@ public final class SailworksConfig {
 
         builder.comment("Thrust applied to the sub-level").push("thrust");
         ENABLE_THRUST = builder
-                .comment("Off by default while the physics path is being verified.",
-                        "Thrust is applied as a pure linear impulse at the body's centre of",
-                        "mass. Turn this on once a bound, unfurled sail on a Sable structure",
-                        "has been seen to move without the structure misbehaving: if the",
-                        "structure still disappears with this off, the cause is not thrust.")
-                .define("enableThrust", false);
+                .comment("Whether a spread sail pushes its sub-level.",
+                        "The impulse goes through Sable's PROPULSION force group at the",
+                        "controller's block position, which is the same path Sable's own",
+                        "propellers use, so the coordinate frame is Sable's own.")
+                .define("enableThrust", true);
         THRUST_PER_BLOCK_AREA = builder
                 .comment("Newtons per block of anchor-enclosed area at full unfurl.",
-                        "Calibrate against Sable's mass units; placeholder value only.")
-                .defineInRange("thrustPerBlockArea", 2.0, 0.0, 1000.0);
+                        "Sable gives every solid block one unit of mass, so a 500-block",
+                        "ship weighs 500. At 20, a 12-block sail (240 N) accelerates such",
+                        "a ship at about 0.5 blocks/s^2; a 12-block sail on a 100-block",
+                        "dinghy gets about 2.4. Raise this if sails feel weak, lower it if",
+                        "they make propellers pointless.")
+                .defineInRange("thrustPerBlockArea", 20.0, 0.0, 1000.0);
         MAX_THRUST = builder
                 .comment("Hard cap on the force one sail may exert, in newtons.",
                         "Keeps a very large or misconfigured anchor polygon from launching the sub-level.")
-                .defineInRange("maxThrust", 500.0, 0.0, 100000.0);
+                .defineInRange("maxThrust", 5000.0, 0.0, 100000.0);
         builder.pop();
 
         builder.comment("Kinetic load").push("stress");
@@ -89,8 +92,11 @@ public final class SailworksConfig {
         builder.pop();
 
         PROBE_LOG_PHYSICS = builder
-                .comment("M1 probe: log the sub-level physics tick once per second.",
-                        "Used to verify coordinate frames before thrust is enabled.")
+                .comment("Log one line per second from every sail's physics callback.",
+                        "The line carries velocity, mass and whether thrust was applied or",
+                        "skipped and why (thrust-disabled, no-sail, furled, ...). If no line",
+                        "appears at all, the controller is not registered as a sub-level",
+                        "actor and the problem is not thrust.")
                 .define("probeLogPhysics", false);
 
         SPEC = builder.build();

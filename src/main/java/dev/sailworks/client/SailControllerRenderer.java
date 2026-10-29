@@ -198,13 +198,32 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     // Sheet
     // ------------------------------------------------------------------
 
+    /**
+     * Draws the cloth.
+     *
+     * <p>Each triangle is submitted as four vertices with the last one repeated,
+     * which makes it a degenerate quad. That is not an optimisation or a
+     * shortcut — it is required: {@code entityCutoutNoCull} is declared with
+     * {@code VertexFormat.Mode.QUADS} (see vanilla {@code RenderType}), so the
+     * consumer cuts its buffer into groups of four. Handing it three vertices
+     * per triangle shifts every subsequent quad by one vertex, and each quad
+     * ends up borrowing a corner from the next triangle. Visually that is a
+     * white web of long thin quads — exactly the broken sail this replaced.
+     *
+     * <p>The duplicated vertex contributes zero area, so the hardware draws the
+     * same triangle it would from three vertices.
+     */
     private static void drawSheet(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
                                   Vec3 origin, Mesh mesh, int rgb, int light, int overlay) {
         List<Vertex> vertices = mesh.vertices();
         for (Triangle triangle : mesh.triangles()) {
-            vertex(consumer, pose, frame, origin, vertices.get(triangle.i0()), rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, vertices.get(triangle.i1()), rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, vertices.get(triangle.i2()), rgb, light, overlay);
+            Vertex v0 = vertices.get(triangle.i0());
+            Vertex v1 = vertices.get(triangle.i1());
+            Vertex v2 = vertices.get(triangle.i2());
+            vertex(consumer, pose, frame, origin, v0, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, v1, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, v2, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, v2, rgb, light, overlay);
         }
     }
 

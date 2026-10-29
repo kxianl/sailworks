@@ -193,8 +193,17 @@ public final class GeometryCheck {
 
     /**
      * A vertex that lands inside a solid block must be pushed out along the
-     * normal. The slab below covers the middle of the square sail, so a mesh
-     * that ignores obstacles leaves dozens of vertices inside it.
+     * normal, and the outline must do it too — except at the anchor corners.
+     *
+     * <p>Two obstacles, because they test different halves of the rule:
+     * <ul>
+     *   <li>a slab across the middle of the sheet, for the interior;</li>
+     *   <li>a beam crossing the bottom edge near a = 1, for the outline. It
+     *       stops short of the corners at a = +-2, so the corners stay put
+     *       while the edge between them has to bow around the beam.</li>
+     * </ul>
+     * Both are one block thick in the normal direction, so routing can actually
+     * escape; a slab that extended forever along z would be unsurvivable.
      */
     private static void checkRouting(SailFrame frame) {
         if (frame == null) {
@@ -204,18 +213,60 @@ public final class GeometryCheck {
         SailMesh.SolidQuery slab = point -> point.z > -0.5 && point.z < 0.5
                 && point.x > -1.0 && point.x < 1.0
                 && point.y < -0.6 && point.y > -3.0;
+        SailMesh.SolidQuery beam = point -> point.z > -0.45 && point.z < 0.45
+                && point.x > 0.2 && point.x < 1.8
+                && point.y < -2.5 && point.y > -3.5;
+        SailMesh.SolidQuery obstacle = point -> slab.isSolid(point) || beam.isSolid(point);
 
-        Mesh routed = SailMesh.build(frame, 1.0f, slab);
+        Mesh routed = SailMesh.build(frame, 1.0f, obstacle);
         int inside = 0;
         for (Vertex vertex : routed.vertices()) {
-            if (slab.isSolid(frame.point(vertex.a(), vertex.b(), vertex.offset()))) {
+            if (obstacle.isSolid(frame.point(vertex.a(), vertex.b(), vertex.offset()))) {
                 inside++;
             }
         }
         check("routing: cloth avoids a block in its plane", inside == 0, inside);
-        check("routing: outline is pinned, not routed",
-                routed.vertices().size() == SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR)
-                        .vertices().size(), null);
+
+        // The last ring is the outline. Its vertices must still lie on the hull
+        // outline in (a, b), which is what keeps the cloth attached; only the
+        // billow along the normal may change.
+        int outlineStart = routed.rings() * routed.spokes();
+        int cornersPinned = 0;
+        int cornersMoved = 0;
+        int edgeRouted = 0;
+        boolean outlineOnHull = true;
+        for (int i = outlineStart; i < routed.vertices().size(); i++) {
+            Vertex vertex = routed.vertices().get(i);
+            if (distanceToHull(frame, vertex.a(), vertex.b()) > 1e-9) {
+                outlineOnHull = false;
+                break;
+            }
+            if (isHullCorner(frame, vertex.a(), vertex.b())) {
+                cornersPinned++;
+                if (Math.abs(vertex.offset()) > 1e-9) {
+                    cornersMoved++;
+                }
+            } else if (Math.abs(vertex.offset()) > 0.01) {
+                edgeRouted++;
+            }
+        }
+        check("routing: outline stays on the anchor hull", outlineOnHull, null);
+        check("routing: every anchor corner is present", cornersPinned == frame.hull().size(),
+                cornersPinned);
+        check("routing: anchor corners are not moved", cornersMoved == 0, cornersMoved);
+        // The slab crosses the bottom edge, so a mesh that pins the whole
+        // outline leaves the cloth inside the block along that edge.
+        check("routing: outline bows around a block", edgeRouted > 0, edgeRouted);
+    }
+
+    /** Is this (a, b) point exactly one of the fitted hull's corners? */
+    private static boolean isHullCorner(SailFrame frame, double a, double b) {
+        for (Point2 corner : frame.hull()) {
+            if (Math.abs(corner.x() - a) < 1e-9 && Math.abs(corner.y() - b) < 1e-9) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Area of a triangle projected onto the (a, b) plane, blocks squared. */

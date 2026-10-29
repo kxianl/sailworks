@@ -3,6 +3,8 @@ package dev.sailworks.content.controller;
 import com.mojang.logging.LogUtils;
 import com.simibubi.create.content.kinetics.base.KineticBlockEntity;
 import dev.ryanhcode.sable.api.block.BlockEntitySubLevelActor;
+import dev.ryanhcode.sable.api.physics.force.ForceGroups;
+import dev.ryanhcode.sable.api.physics.force.QueuedForceGroup;
 import dev.ryanhcode.sable.api.physics.handle.RigidBodyHandle;
 import dev.ryanhcode.sable.sublevel.ServerSubLevel;
 import dev.sailworks.Sailworks;
@@ -28,6 +30,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.jetbrains.annotations.Nullable;
 import org.joml.Vector3d;
+import org.joml.Vector3dc;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
@@ -587,18 +590,24 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                 return;
             }
 
+            String skipped = applySailThrust(subLevel, body, dt);
+            applyPendingProbe(subLevel);
+
+            // The probe line doubles as the answer to "is this controller even
+            // being called?". If it never appears while the player watches a
+            // ship with a sail on it, the block entity is not registered as a
+            // sub-level actor, and no amount of thrust tuning will help.
             if (SailworksConfig.PROBE_LOG_PHYSICS.get() && --probeLogTicks <= 0) {
                 probeLogTicks = 20;
                 // The no-arg accessor is deprecated in Sable 2.0.4; the
                 // dest-form overload reuses one vector instead of allocating
                 // per log line.
                 Vector3d velocity = body.getLinearVelocity(new Vector3d());
-                LOGGER.info("[sailworks/probe] blockPos={} subLevel={} velocity={} unfurl={} rpm={}",
-                        worldPosition, subLevel.getName(), velocity, unfurl, getSpeed());
+                LOGGER.info("[sailworks/probe] blockPos={} subLevel={} velocity={} unfurl={} rpm={} mass={} thrust={}",
+                        worldPosition, subLevel.getName(), velocity, unfurl, getSpeed(),
+                        subLevel.getMassTracker().getMass(),
+                        skipped == null ? "applied" : skipped);
             }
-
-            applySailThrust(body, dt);
-            applyPendingProbe(body);
         } catch (RuntimeException failure) {
             reportPhysicsFailure(failure);
         }
@@ -624,11 +633,12 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     /**
      * The M1 probe, kept out of the real thrust path.
      *
-     * <p>Deliberately a pure linear impulse: the probe exists to prove that a
-     * force reaching the sub-level moves it in the expected direction, not to
-     * prove that a point of application is right.
+     * <p>Deliberately a pure impulse at the controller: the probe exists to
+     * prove that a force reaching the sub-level moves it in the expected
+     * direction, not to prove that a point of application is right. It goes
+     * through the same force group as real thrust so the two cannot diverge.
      */
-    private void applyPendingProbe(RigidBodyHandle body) {
+    private void applyPendingProbe(ServerSubLevel subLevel) {
         if (pendingProbeImpulse == 0.0) {
             return;
         }
@@ -637,7 +647,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (!isFinite(impulse)) {
             return;
         }
-        body.applyLinearImpulse(impulse);
+        queueImpulse(subLevel, controllerPoint(), impulse);
         LOGGER.info("[sailworks/probe] linear impulse={} blockPos={}", impulse, worldPosition);
     }
 
@@ -645,39 +655,78 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      * Pushes the sub-level along the sail normal.
      *
      * <p>Units: {@code thrustPerBlockArea} is newtons per block of enclosed
-     * area, so the force is {@code N} and the impulse handed to Sable is
-     * {@code N*s} ({@code force * dt}).
+     * area, so the force is in {@code N}; Sable's force group takes an impulse,
+     * which is {@code force * dt} in {@code N*s}.
      *
-     * <p>Force is applied at the body's centre of mass, through {@link
-     * RigidBodyHandle#applyLinearImpulse}. That is a deliberate simplification:
-     * {@code applyImpulseAtPoint} needs the point in the physics body's own
-     * frame, and a point given in the wrong frame does not fail loudly — it
-     * silently becomes a lever arm hundreds of blocks long, which spins a
-     * sub-level out of the world. Until the frame has been confirmed in game,
-     * the sail pushes without torque.
+     * <p>The impulse is submitted through {@link ForceGroups#PROPULSION}, the
+     * same way Sable's own propeller blocks do it, and at the sail's own block
+     * position. That is not a stylistic choice: a sub-level's physics bodies
+     * live in the plot's block frame, so a point (or a direction) taken from
+     * anywhere else silently becomes a lever arm hundreds of blocks long. Sable
+     * publishes the frame through this API by using it, so following the
+     * propeller is the only reading of the frame that is known to be right.
+     *
+     * @return {@code null} when thrust was applied, or a short reason it was
+     *         not — the probe log prints it, which is how a "no thrust" report
+     *         gets narrowed down without a debugger
      */
-    private void applySailThrust(RigidBodyHandle body, double dt) {
-        if (!SailworksConfig.ENABLE_THRUST.get() || dt <= 0.0 || !body.isValid()) {
-            return;
+    @Nullable
+    private String applySailThrust(ServerSubLevel subLevel, RigidBodyHandle body, double dt) {
+        if (!SailworksConfig.ENABLE_THRUST.get()) {
+            return "thrust-disabled";
+        }
+        if (!body.isValid()) {
+            return "body-invalid";
+        }
+        if (!(dt > 0.0)) {
+            return "dt-zero";
         }
 
         SailGeometry.SailFrame frame = getSailFrame();
-        if (frame == null || frame.area() <= 0.0) {
-            return;
+        if (frame == null || !(frame.area() > 0.0)) {
+            return "no-sail";
+        }
+        if (!(unfurl > 0.0f)) {
+            return "furled";
         }
 
         double force = Math.min(SailworksConfig.THRUST_PER_BLOCK_AREA.get() * frame.area() * unfurl,
                 SailworksConfig.MAX_THRUST.get());
         if (!(force > 1.0e-6) || !Double.isFinite(force)) {
-            return;
+            return "force-zero";
         }
 
         Vector3d impulse = new Vector3d(frame.normal().x, frame.normal().y, frame.normal().z)
                 .mul(force * dt);
         if (!isFinite(impulse)) {
-            return;
+            return "impulse-invalid";
         }
-        body.applyLinearImpulse(impulse);
+        queueImpulse(subLevel, controllerPoint(), impulse);
+        return null;
+    }
+
+    /**
+     * Adds one impulse at one point to Sable's propulsion force group.
+     *
+     * <p>The group is drained by the physics system in the same step, after
+     * every {@code sable$physicsTick} has run, so nothing here needs to know
+     * when the step is.
+     */
+    private static void queueImpulse(ServerSubLevel subLevel, Vector3dc point, Vector3dc impulse) {
+        QueuedForceGroup group = subLevel.getOrCreateQueuedForceGroup(ForceGroups.PROPULSION.get());
+        group.applyAndRecordPointForce(point, impulse);
+    }
+
+    /**
+     * The controller's centre in the sub-level's block frame.
+     *
+     * <p>{@code worldPosition} is already in that frame: a sub-level's block
+     * entities live in the plot's own level, whose coordinates are the ones the
+     * physics body uses.
+     */
+    private Vector3d controllerPoint() {
+        return new Vector3d(worldPosition.getX() + 0.5, worldPosition.getY() + 0.5,
+                worldPosition.getZ() + 0.5);
     }
 
     /** The controller's facing as a unit vector: the direction the shaft points. */
