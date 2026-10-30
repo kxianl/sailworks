@@ -147,7 +147,14 @@ Simulated 的代码或素材。
 ./scripts/geometry-check/run.sh
 ```
 
-它用 Gradle 的编译类路径编译**真实的** `SailGeometry` 与 `SailMesh`，并断言：
+在 PowerShell 里 `bash` 不在 `PATH` 上，用配套的 `.ps1`：
+
+```powershell
+.\scripts\geometry-check\run.ps1
+```
+
+两者做同一件事：用 Gradle 的编译类路径编译**真实的** `SailGeometry` 与 `SailMesh`，
+然后跑断言：
 
 - 平面、凸包、面积、法线在各种朝向下的取值；
 - 网格的投影面积之和**精确等于**凸包面积（缺面或重叠都不可能通过）；
