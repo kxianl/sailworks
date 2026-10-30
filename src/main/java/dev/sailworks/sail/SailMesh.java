@@ -62,14 +62,32 @@ public final class SailMesh {
     /** Hard vertex budget; a ring is dropped until the mesh fits. */
     public static final int MAX_VERTICES = 900;
 
-    /** Step used while searching for free space along the normal, blocks. */
-    private static final double ROUTE_STEP = 0.15;
+    /**
+     * Half the sheet's thickness, blocks.
+     *
+     * <p>Cloth has no volume in reality, but a surface with none cannot be
+     * drawn without z-fighting a block face it lies against, and at a grazing
+     * angle it reads as a razor blade. Two layers this far apart give the sheet
+     * a visible edge without turning it into a board. Every routing test uses
+     * this as clearance, so the *outer* surface of the cloth is what clears the
+     * block, not some invisible centre line — that is the difference between
+     * "the edge looks like it is in the beam" and it actually being outside.
+     */
+    public static final double HALF_THICKNESS = 0.025;
 
-    /** How far past a block surface a routed vertex is placed, blocks. */
-    private static final double ROUTE_MARGIN = 0.08;
+    /** Step used while searching for free space along the normal, blocks. */
+    private static final double ROUTE_STEP = 0.05;
+
+    /**
+     * How far past a block surface a routed vertex is placed, blocks.
+     *
+     * <p>Half the thickness is already accounted for by {@link #fits}, so this
+     * is the visible air gap on top of it.
+     */
+    private static final double ROUTE_MARGIN = 0.04;
 
     /** How far a vertex may be pushed to get around a block, blocks. */
-    private static final double MAX_ROUTE = 1.8;
+    private static final double MAX_ROUTE = 2.5;
 
     /** Laplacian smoothing passes; 3 removes the cone artefact without over-flattening. */
     private static final int SMOOTH_PASSES = 3;
@@ -176,10 +194,15 @@ public final class SailMesh {
             for (int i = 0; i < spokes; i++) {
                 int k = r * spokes + i;
                 Point2 point = lerp(centre, outline.get(i), t);
-                a[k] = point.x();
-                // Furling pulls the cloth towards the yard rather than towards
-                // the frame origin, so a sail hung from a mast above the
-                // controller rolls up at the mast and not at the controller.
+                // Furling gathers the cloth onto the yard *segment*, not onto
+                // one end of it: a point beyond either mast head slides
+                // sideways towards that mast as well as down towards the spar.
+                // Leaving it where it was, as a vertical-only collapse did,
+                // left the overhang hanging in the air beside the spar and made
+                // a sail with anchors on both sides of the mast look like it
+                // was furling onto the rightmost anchor.
+                double gatherA = Mth.clamp(point.x(), frame.yardMinA(), frame.yardMaxA());
+                a[k] = gatherA + (point.x() - gatherA) * unfurl;
                 b[k] = yard + (point.y() - yard) * unfurl;
                 // sin over [0, pi/2]: 0 at the outline, 1 at the centre.
                 offset[k] = belly * Math.sin(Math.PI * 0.5 * (1.0 - t));
@@ -296,30 +319,43 @@ public final class SailMesh {
     }
 
     /**
-     * Returns the nearest normal offset that is not inside a block.
+     * Returns the nearest normal offset at which the whole sheet thickness
+     * clears every block.
      *
-     * <p>Both sides of the sheet are tried, starting with the side the vertex
-     * already billows towards, so the cloth routes around an obstacle the way a
-     * rope does: over the nearer face rather than through the block.
+     * <p>Both sides are tried, starting with the side the vertex already
+     * billows towards, so the cloth routes around an obstacle the way a rope
+     * does: over the nearer face rather than through the block. The step is
+     * deliberately small: a coarse step lands the vertex wherever the first
+     * free sample happened to be, which makes the cloth hug obstacles in
+     * visible stair-steps.
      */
     private static double routeOne(SailFrame frame, double a, double b, double offset, SolidQuery solid) {
-        if (!solid.isSolid(frame.point(a, b, offset))) {
+        if (fits(frame, a, b, offset, solid)) {
             return offset;
         }
         double preferred = offset >= 0.0 ? 1.0 : -1.0;
         for (double step = ROUTE_STEP; step <= MAX_ROUTE; step += ROUTE_STEP) {
             double near = offset + preferred * step;
-            if (!solid.isSolid(frame.point(a, b, near))) {
+            if (fits(frame, a, b, near, solid)) {
                 return near + preferred * ROUTE_MARGIN;
             }
             double far = offset - preferred * step;
-            if (!solid.isSolid(frame.point(a, b, far))) {
+            if (fits(frame, a, b, far, solid)) {
                 return far - preferred * ROUTE_MARGIN;
             }
         }
         // Enclosed on both sides: leave the vertex where the cloth put it. The
         // cloth will be hidden inside the block, which is the honest result.
         return offset;
+    }
+
+    /**
+     * True when neither face of the sheet, at this centre-line offset, is
+     * inside a block.
+     */
+    private static boolean fits(SailFrame frame, double a, double b, double offset, SolidQuery solid) {
+        return !solid.isSolid(frame.point(a, b, offset + HALF_THICKNESS))
+                && !solid.isSolid(frame.point(a, b, offset - HALF_THICKNESS));
     }
 
     /**

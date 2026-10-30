@@ -59,15 +59,15 @@ public final class SailworksConfig {
         THRUST_PER_BLOCK_AREA = builder
                 .comment("Newtons per block of anchor-enclosed area at full unfurl.",
                         "Sable gives every solid block one unit of mass, so a 500-block",
-                        "ship weighs 500. At 20, a 12-block sail (240 N) accelerates such",
-                        "a ship at about 0.5 blocks/s^2; a 12-block sail on a 100-block",
-                        "dinghy gets about 2.4. Raise this if sails feel weak, lower it if",
-                        "they make propellers pointless.")
-                .defineInRange("thrustPerBlockArea", 20.0, 0.0, 1000.0);
+                        "ship weighs 500. At 8, a 12-block sail (96 N) accelerates such",
+                        "a ship at about 0.19 blocks/s^2; a 12-block sail on a 100-block",
+                        "dinghy gets about 0.96. Raise this if sails feel weak, lower it if",
+                        "they make propellers pointless. This is the one number to tune.")
+                .defineInRange("thrustPerBlockArea", 8.0, 0.0, 1000.0);
         MAX_THRUST = builder
                 .comment("Hard cap on the force one sail may exert, in newtons.",
                         "Keeps a very large or misconfigured anchor polygon from launching the sub-level.")
-                .defineInRange("maxThrust", 5000.0, 0.0, 100000.0);
+                .defineInRange("maxThrust", 2000.0, 0.0, 100000.0);
         builder.pop();
 
         builder.comment("Kinetic load").push("stress");

@@ -219,15 +219,68 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static void drawSheet(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
                                   Vec3 origin, Mesh mesh, int rgb, int light, int overlay) {
         List<Vertex> vertices = mesh.vertices();
+        Vec3 front = frame.normal();
+        Vec3 back = front.scale(-1);
+        // Two layers, HALF_THICKNESS apart, each with the normal pointing out of
+        // its own side. A single layer would be invisible edge-on and would
+        // z-fight any block face it lies against; the routing already keeps
+        // both faces out of blocks, so this is drawing what the mesh promised.
         for (Triangle triangle : mesh.triangles()) {
-            Vertex v0 = vertices.get(triangle.i0());
-            Vertex v1 = vertices.get(triangle.i1());
-            Vertex v2 = vertices.get(triangle.i2());
-            vertex(consumer, pose, frame, origin, v0, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, v1, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, v2, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, v2, rgb, light, overlay);
+            layer(consumer, pose, frame, origin, vertices, triangle, SailMesh.HALF_THICKNESS,
+                    front, rgb, light, overlay);
+            layer(consumer, pose, frame, origin, vertices, triangle, -SailMesh.HALF_THICKNESS,
+                    back, rgb, light, overlay);
         }
+        drawRim(consumer, pose, frame, origin, mesh, rgb, light, overlay);
+    }
+
+    /** One triangle of the sheet, submitted as a degenerate quad at one layer. */
+    private static void layer(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
+                              List<Vertex> vertices, Triangle triangle, double offsetBias, Vec3 normal,
+                              int rgb, int light, int overlay) {
+        Vertex v0 = vertices.get(triangle.i0());
+        Vertex v1 = vertices.get(triangle.i1());
+        Vertex v2 = vertices.get(triangle.i2());
+        vertex(consumer, pose, frame, origin, v0, offsetBias, normal, rgb, light, overlay);
+        vertex(consumer, pose, frame, origin, v1, offsetBias, normal, rgb, light, overlay);
+        vertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
+        vertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
+    }
+
+    /**
+     * The sheet's cut edge: a strip of quads joining the two layers around the
+     * outline.
+     *
+     * <p>Without it the sail is two parallel surfaces with a hole between them,
+     * which reads as a glitch the moment you look along the cloth. The strip is
+     * only {@code 2 * HALF_THICKNESS} wide, but it is what makes the edge
+     * visible at all, and it is what the player sees when the sail passes close
+     * to a block.
+     */
+    private static void drawRim(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
+                                Mesh mesh, int rgb, int light, int overlay) {
+        List<Vertex> vertices = mesh.vertices();
+        int spokes = mesh.spokes();
+        int start = mesh.rings() * spokes;
+        for (int i = 0; i < spokes; i++) {
+            Vertex from = vertices.get(start + i);
+            Vertex to = vertices.get(start + (i + 1) % spokes);
+            Vec3 edge = position(frame, origin, to, 0.0).subtract(position(frame, origin, from, 0.0));
+            if (edge.lengthSqr() < 1.0e-12) {
+                continue;
+            }
+            // Outward in the plane: the edge crossed with the sheet normal.
+            Vec3 normal = edge.cross(frame.normal()).normalize();
+            vertex(consumer, pose, frame, origin, from, SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, to, SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, to, -SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, from, -SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
+        }
+    }
+
+    /** A mesh vertex in the space the pose stack is in. */
+    private static Vec3 position(SailFrame frame, Vec3 origin, Vertex vertex, double offsetBias) {
+        return origin.add(frame.point(vertex.a(), vertex.b(), vertex.offset() + offsetBias));
     }
 
     // ------------------------------------------------------------------
@@ -303,11 +356,11 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * weave must not stretch when the sail is made larger.
      */
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
-                               Vertex vertex, int rgb, int light, int overlay) {
-        Vec3 position = origin.add(frame.point(vertex.a(), vertex.b(), vertex.offset()));
+                               Vertex vertex, double offsetBias, Vec3 normal, int rgb, int light, int overlay) {
+        Vec3 position = position(frame, origin, vertex, offsetBias);
         float u = (float) ((vertex.a() - frame.minA()) / TEXTURE_BLOCKS);
         float v = (float) ((vertex.b() - frame.minB()) / TEXTURE_BLOCKS);
-        vertex(consumer, pose, position, frame.normal(), rgb, light, overlay, new float[]{u, v});
+        vertex(consumer, pose, position, normal, rgb, light, overlay, new float[]{u, v});
     }
 
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 position, Vec3 normal,

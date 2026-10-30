@@ -228,6 +228,20 @@ public final class GeometryCheck {
         }
         check("routing: cloth avoids a block in its plane", inside == 0, inside);
 
+        // The sheet is drawn as two layers HALF_THICKNESS either side of the
+        // centre line, so routing has to clear the block for both faces. Testing
+        // only the centre line is what let the visible edge sit in a beam.
+        int facesInside = 0;
+        for (Vertex vertex : routed.vertices()) {
+            for (int side = -1; side <= 1; side += 2) {
+                if (obstacle.isSolid(frame.point(vertex.a(), vertex.b(),
+                        vertex.offset() + side * SailMesh.HALF_THICKNESS))) {
+                    facesInside++;
+                }
+            }
+        }
+        check("routing: both cloth faces clear the block", facesInside == 0, facesInside);
+
         // The last ring is the outline. Its vertices must still lie on the hull
         // outline in (a, b), which is what keeps the cloth attached; only the
         // billow along the normal may change.
@@ -300,6 +314,22 @@ public final class GeometryCheck {
         check("yard: the cloth is wider than the spar", near(framed.width(), 4.0), framed.width());
         check("yard: the spar starts at the first mast", near(framed.yardMinA(), 0.0), framed.yardMinA());
         check("yard: the spar is the top edge of the cloth", near(framed.minB(), 0.0), framed.minB());
+
+        // Both overhangs have to gather onto the spar at the same time. A
+        // vertical-only collapse left the a = -1 and a = 3 anchors hanging
+        // beside the spar at a = 0..2, which read as the sail furling onto one
+        // end of the yard.
+        Mesh furled = SailMesh.build(framed, 0.0f, SailMesh.OPEN_AIR);
+        boolean gathered = !furled.isEmpty();
+        double spread = 0.0;
+        for (Vertex vertex : furled.vertices()) {
+            spread = Math.max(spread, Math.abs(vertex.b() - framed.minB()));
+            if (vertex.a() < framed.yardMinA() - 1e-9 || vertex.a() > framed.yardMaxA() + 1e-9) {
+                gathered = false;
+            }
+        }
+        check("yard: furling gathers both ends onto the spar",
+                gathered && spread < 1e-9, gathered + ", off-spar " + spread);
 
         // No yard bound: the whole hull width is used, which is what every sail
         // built before masts existed saw, and what a one-mast sail still sees.
