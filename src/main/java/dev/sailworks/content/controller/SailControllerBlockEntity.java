@@ -11,6 +11,7 @@ import dev.sailworks.Sailworks;
 import dev.sailworks.config.SailworksConfig;
 import dev.sailworks.index.SailworksBlocks;
 import dev.sailworks.sail.SailGeometry;
+import dev.sailworks.sail.SailMesh;
 import net.createmod.catnip.animation.LerpedFloat;
 import net.createmod.catnip.lang.Lang;
 import net.minecraft.ChatFormatting;
@@ -135,6 +136,21 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     private int rustleTicks;
 
     /**
+     * Cloth carried, as a multiple of the outline's area. 1.0 is a taut flat
+     * sheet; anything above that is slack and billows. This is the value the
+     * settings screen edits, and the one that turns "how much cloth" into a
+     * shape (see {@link SailGeometry}).
+     */
+    private float cloth = (float) SailGeometry.DEFAULT_CLOTH;
+
+    /**
+     * Half the sheet's thickness, blocks. The renderer draws two layers this
+     * far apart and the routing keeps both of them out of blocks, so changing
+     * this changes what the player sees *and* what the clearance test checks.
+     */
+    private float halfThickness = (float) SailMesh.HALF_THICKNESS;
+
+    /**
      * Cloth colour, or {@code null} for the undyed canvas. The texture is a
      * light canvas and is multiplied by {@link DyeColor#getTextureDiffuseColor()},
      * so dyeing tints it rather than replacing it.
@@ -227,6 +243,8 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (dye != null) {
             tag.putString("Dye", dye.getSerializedName());
         }
+        tag.putFloat("Cloth", cloth);
+        tag.putFloat("Thickness", halfThickness);
         super.write(tag, registries, clientPacket);
     }
 
@@ -253,6 +271,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         // byName returns the fallback (null) for an unknown name, which is what
         // an old save or a removed colour should degrade to.
         dye = tag.contains("Dye") ? DyeColor.byName(tag.getString("Dye"), null) : null;
+        // Saves from before the rigging screen have no cloth thickness: they get
+        // the defaults, which is exactly what they were drawn with.
+        cloth = clampCloth(tag.contains("Cloth") ? tag.getFloat("Cloth") : (float) SailGeometry.DEFAULT_CLOTH);
+        halfThickness = clampThickness(tag.contains("Thickness")
+                ? tag.getFloat("Thickness") : (float) SailMesh.HALF_THICKNESS);
         invalidateFrame();
         if (clientPacket) {
             clientUnfurl.chase(unfurl, CLIENT_CHASE_SPEED, LerpedFloat.Chaser.EXP);
@@ -472,8 +495,17 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         for (BlockPos anchor : anchors) {
             offsets.add(Vec3.atCenterOf(anchor).subtract(origin));
         }
-        cachedFrame = SailGeometry.fit(axis(), offsets, masts.size());
+        // The facing is passed in, not used as the axis: it decides which side
+        // of the cloth is the front (and therefore where the thrust points),
+        // while the yard still decides the plane and the furling axis.
+        cachedFrame = SailGeometry.fit(axis(), offsets,
+                new SailGeometry.SailOptions(masts.size(), facing(), cloth));
         return cachedFrame;
+    }
+
+    /** The controller's facing as a unit vector. */
+    private Vec3 facing() {
+        return Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
     }
 
     /** Area of the sail in blocks squared; 0 without a valid frame. */
@@ -497,7 +529,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      * should not tilt because someone rotated the controller.
      */
     private Vec3 axis() {
-        Vec3 fallback = Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
+        Vec3 fallback = facing();
         if (masts.size() < 2) {
             return fallback;
         }
@@ -533,6 +565,56 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         dye = color;
         setChanged();
         sendData();
+    }
+
+    // ---------------------------------------------------------------------
+    // Rigging (cloth and thickness)
+    // ---------------------------------------------------------------------
+
+    /** Cloth carried, as a multiple of the outline's area; see {@link SailGeometry#DEFAULT_CLOTH}. */
+    public float getCloth() {
+        return cloth;
+    }
+
+    /** Half the sheet's thickness, blocks. */
+    public float getHalfThickness() {
+        return halfThickness;
+    }
+
+    /**
+     * Applies a new cloth/thickness pair from the rigging screen.
+     *
+     * <p>Server only, and clamped here rather than in the packet handler: the
+     * packet is untrusted input, and this method is also what an old save or a
+     * future command would go through. A no-op change is dropped so a client
+     * that scrolls past a value does not cause a packet storm of updates.
+     */
+    public void applyRigging(float newCloth, float newThickness) {
+        float clampedCloth = clampCloth(newCloth);
+        float clampedThickness = clampThickness(newThickness);
+        boolean frameChanged = Math.abs(clampedCloth - cloth) > 1e-4f;
+        boolean thicknessChanged = Math.abs(clampedThickness - halfThickness) > 1e-6f;
+        if (!frameChanged && !thicknessChanged) {
+            return;
+        }
+        cloth = clampedCloth;
+        halfThickness = clampedThickness;
+        if (frameChanged) {
+            // The belly is part of the fitted frame, not of the mesh.
+            invalidateFrame();
+        }
+        setChanged();
+        sendData();
+    }
+
+    private static float clampCloth(float value) {
+        return Mth.clamp(Float.isFinite(value) ? value : (float) SailGeometry.DEFAULT_CLOTH,
+                (float) SailGeometry.MIN_CLOTH, (float) SailGeometry.MAX_CLOTH);
+    }
+
+    private static float clampThickness(float value) {
+        return Mth.clamp(Float.isFinite(value) ? value : (float) SailMesh.HALF_THICKNESS,
+                (float) SailMesh.MIN_HALF_THICKNESS, (float) SailMesh.MAX_HALF_THICKNESS);
     }
 
     // ---------------------------------------------------------------------
@@ -600,6 +682,14 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         Lang.builder(Sailworks.MOD_ID)
                 .translate("goggles.size", String.format("%.1f", frame.width()),
                         String.format("%.1f", frame.height()))
+                .forGoggles(tooltip, 1);
+        // Both are editable in the rigging screen, so the goggles are where you
+        // read them back without opening it.
+        Lang.builder(Sailworks.MOD_ID)
+                .translate("goggles.cloth", Math.round(cloth * 100.0f) + "%")
+                .forGoggles(tooltip, 1);
+        Lang.builder(Sailworks.MOD_ID)
+                .translate("goggles.thickness", String.format("%.3f", halfThickness))
                 .forGoggles(tooltip, 1);
         return true;
     }
@@ -778,7 +868,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
     /** The controller's facing as a unit vector: the direction the shaft points. */
     private Vector3d normalVector() {
-        Vec3 normal = Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
+        Vec3 normal = facing();
         return new Vector3d(normal.x, normal.y, normal.z);
     }
 

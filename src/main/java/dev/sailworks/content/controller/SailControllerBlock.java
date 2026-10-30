@@ -2,6 +2,7 @@ package dev.sailworks.content.controller;
 
 import com.simibubi.create.content.kinetics.base.DirectionalKineticBlock;
 import com.simibubi.create.foundation.block.IBE;
+import dev.sailworks.client.ClientHooks;
 import dev.sailworks.index.SailworksBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -29,10 +30,15 @@ import net.minecraft.world.phys.BlockHitResult;
  * Create's native {@code base impact * |RPM|}: this block only registers a
  * base impact, the kinetic network does the rest.
  *
+ * <p>{@link #FACING} also points the sail: whichever way the controller faces
+ * is the way the cloth bellies and the way it pushes. That is the one thing a
+ * player can rotate after the rig is built, so it is what an arrow on the block
+ * would mean.
+ *
  * <p>Anchors are bound with the sail link, not by this block. The only
- * empty-hand interactions left are a status readout (plain use) and clearing
- * the bindings (shift-use), which are there so a controller can be inspected
- * and reset without fishing the link out of a chest.
+ * empty-hand interactions left are the rigging screen (plain use) and clearing
+ * the bindings (shift-use), which are there so a controller can be tuned and
+ * reset without fishing the link out of a chest.
  */
 public class SailControllerBlock extends DirectionalKineticBlock implements IBE<SailControllerBlockEntity> {
 
@@ -55,8 +61,11 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
     }
 
     /**
-     * Plain use reports the sail, shift-use clears it. Both are server-side
-     * only; the action bar message is enough to confirm the action.
+     * Plain use opens the rigging screen, shift-use clears every binding.
+     *
+     * <p>The screen is client-only and the unbind is server-only, so the two
+     * branches run on different sides of the same call; both return success so
+     * the other hand's item does not also fire.
      *
      * <p>An empty hand is required. The block sees this call before the held
      * item gets its {@code useOn}, and consuming here would stop the sail link
@@ -71,16 +80,19 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
         if (!(level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller)) {
             return super.useWithoutItem(state, level, pos, player, hitResult);
         }
-        if (level.isClientSide) {
+
+        if (player.isShiftKeyDown()) {
+            if (!level.isClientSide) {
+                controller.unbindAll();
+                player.displayClientMessage(Component.translatable("sailworks.message.unbound"), true);
+            }
             return InteractionResult.SUCCESS;
         }
 
-        if (player.isShiftKeyDown()) {
-            controller.unbindAll();
-            player.displayClientMessage(Component.translatable("sailworks.message.unbound"), true);
-        } else {
-            player.displayClientMessage(Component.translatable("sailworks.message.status",
-                    controller.getAnchorCount(), String.format("%.1f", controller.getSailArea())), true);
+        if (level.isClientSide) {
+            // Guarded by isClientSide on purpose: ClientHooks is a client-only
+            // class and must never be loaded on a dedicated server.
+            ClientHooks.openRigging(pos);
         }
         return InteractionResult.SUCCESS;
     }

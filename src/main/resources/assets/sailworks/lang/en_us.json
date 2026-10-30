@@ -23,5 +23,12 @@
   "sailworks.goggles.size": "Extent: %s × %s blocks",
   "sailworks.goggles.masts": "Mast heads: %s/%s",
   "sailworks.goggles.degenerate": "Anchors are on one line: no sail",
-  "sailworks.goggles.bind_hint": "Use the Sail Link to bind %s+ anchors"
+  "sailworks.goggles.bind_hint": "Use the Sail Link to bind %s+ anchors",
+  "sailworks.goggles.cloth": "Cloth: %s of the outline",
+  "sailworks.goggles.thickness": "Sheet thickness: %s blocks",
+  "sailworks.screen.rigging.title": "Sail Rigging",
+  "sailworks.screen.rigging.cloth": "Cloth",
+  "sailworks.screen.rigging.thickness": "Thickness",
+  "sailworks.screen.rigging.thickness_value": "%s blocks",
+  "sailworks.screen.rigging.hint": "Scroll or click to adjust, Shift for coarse, Esc to close"
 }

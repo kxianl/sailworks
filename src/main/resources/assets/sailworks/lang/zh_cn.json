@@ -23,5 +23,12 @@
   "sailworks.goggles.size": "尺寸：%s × %s 格",
   "sailworks.goggles.masts": "桅杆：%s/%s",
   "sailworks.goggles.degenerate": "支点共线：无法构成帆面",
-  "sailworks.goggles.bind_hint": "用帆索链接器绑定 %s 个以上支点"
+  "sailworks.goggles.bind_hint": "用帆索链接器绑定 %s 个以上支点",
+  "sailworks.goggles.cloth": "布料：帆面面积的 %s",
+  "sailworks.goggles.thickness": "布厚：%s 格",
+  "sailworks.screen.rigging.title": "风帆调整",
+  "sailworks.screen.rigging.cloth": "布料",
+  "sailworks.screen.rigging.thickness": "厚度",
+  "sailworks.screen.rigging.thickness_value": "%s 格",
+  "sailworks.screen.rigging.hint": "滚轮或点击调整，Shift 粗调，Esc 关闭"
 }

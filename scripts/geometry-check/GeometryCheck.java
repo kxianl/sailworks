@@ -117,6 +117,7 @@ public final class GeometryCheck {
         checkMesh(horizontal);
         checkRouting(horizontal);
         checkYard();
+        checkRigging();
 
         System.out.println(failures == 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
         if (failures != 0) {
@@ -350,6 +351,99 @@ public final class GeometryCheck {
             check("yard: the diagonal spar is the top edge again",
                     near(diagonal.minB(), 0.0), diagonal.minB());
         }
+    }
+
+    /**
+     * The two values the rigging screen edits.
+     *
+     * <p>Cloth has to be *quantified*: the belly is not a taste knob, it is the
+     * only place slack cloth can go, so a sail carrying 20% more cloth than its
+     * outline needs must have a belly of exactly the depth that absorbs 20% more
+     * area. The constant below is the coefficient the mesh's bulge profile
+     * implies (see {@link SailGeometry}); it is repeated here on purpose, so the
+     * check fails if the model silently changes.
+     *
+     * <p>Thickness has to reach the routing: a sheet set to be thick must be
+     * pushed further away from a block than a thin one, otherwise the slider
+     * would only change how the cloth is drawn and not where it is.
+     */
+    private static void checkRigging() {
+        List<Vec3> square = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 0));
+        Vec3 axis = new Vec3(1, 0, 0);
+        double areaPerBelly = 2.7239;
+
+        SailFrame taut = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 1.0));
+        check("cloth: a taut sheet is flat", taut != null && taut.bulge() == 0.0,
+                taut == null ? null : taut.bulge());
+
+        SailFrame slack = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 1.2));
+        double expected = Math.sqrt(0.2 * 12.0 / areaPerBelly);
+        check("cloth: slack cloth bellies",
+                slack != null && slack.bulge() > 0.5, slack == null ? null : slack.bulge());
+        check("cloth: the belly absorbs exactly the extra cloth",
+                slack != null && Math.abs(slack.bulge() - expected) < 1e-6,
+                slack == null ? null : slack.bulge() + " vs " + expected);
+
+        SailFrame fuller = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 1.4));
+        check("cloth: more cloth means a deeper belly",
+                fuller != null && slack != null && fuller.bulge() > slack.bulge(),
+                fuller == null ? null : fuller.bulge());
+
+        // The controller's facing picks the front of the cloth; it must not
+        // also decide which way the cloth hangs.
+        SailFrame turned = SailGeometry.fit(axis, square,
+                new SailGeometry.SailOptions(0, new Vec3(0, 0, 1), 1.0));
+        check("facing: a frame exists", turned != null, null);
+        if (turned != null) {
+            expectVector("facing: the controller decides which side is the front",
+                    turned.normal(), new Vec3(0, 0, 1));
+            expectVector("facing: the cloth still hangs from the yard",
+                    turned.down(), new Vec3(0, -1, 0));
+            check("facing: area is unchanged", near(turned.area(), 12.0), turned.area());
+        }
+
+        SailFrame alongYard = SailGeometry.fit(axis, square,
+                new SailGeometry.SailOptions(0, axis, 1.0));
+        check("facing: a facing along the yard still fits", alongYard != null, null);
+        if (alongYard != null) {
+            expectVector("facing: a facing along the yard changes nothing",
+                    alongYard.normal(), new Vec3(0, 0, -1));
+        }
+
+        // Thickness: a slab 0.03 blocks in front of a flat sheet. A thin sheet
+        // fits where it is, a thick one has to move out of the way.
+        SailMesh.SolidQuery skin = point -> point.z > 0.03 && point.z < 0.5;
+        Mesh thin = SailMesh.build(taut, 1.0f, skin, SailMesh.MIN_HALF_THICKNESS);
+        Mesh thick = SailMesh.build(taut, 1.0f, skin, SailMesh.MAX_HALF_THICKNESS);
+
+        boolean thinStays = !thin.isEmpty();
+        for (Vertex vertex : thin.vertices()) {
+            if (Math.abs(vertex.offset()) > 1e-9) {
+                thinStays = false;
+                break;
+            }
+        }
+        check("thickness: a thin sheet needs no clearance", thinStays, null);
+
+        int thickInside = 0;
+        int moved = 0;
+        int interior = thick.rings() * thick.spokes();
+        for (int i = 0; i < interior && i < thick.vertices().size(); i++) {
+            Vertex vertex = thick.vertices().get(i);
+            if (Math.abs(vertex.offset()) > 1e-9) {
+                moved++;
+            }
+            if (skin.isSolid(taut.point(vertex.a(), vertex.b(),
+                    vertex.offset() + SailMesh.MAX_HALF_THICKNESS))
+                    || skin.isSolid(taut.point(vertex.a(), vertex.b(),
+                    vertex.offset() - SailMesh.MAX_HALF_THICKNESS))) {
+                thickInside++;
+            }
+        }
+        check("thickness: a thick sheet is routed further out", moved > 0, moved);
+        check("thickness: both faces of a thick sheet clear the block", thickInside == 0, thickInside);
     }
 
     /** Area of a triangle projected onto the (a, b) plane, blocks squared. */

@@ -1,6 +1,7 @@
 package dev.sailworks.sail;
 
 import net.minecraft.world.phys.Vec3;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -25,7 +26,8 @@ import java.util.List;
  *   <li>{@code axis} (u) is the furling yard: the line through the two mast
  *       heads, or the controller's rotation axis when no yard is bound;</li>
  *   <li>{@code down} (d) is the in-plane direction the anchors spread along;</li>
- *   <li>{@code normal} (n = u x d) is the sail normal, i.e. the thrust axis;</li>
+ *   <li>{@code normal} (n = u x d, flipped when the controller faces the other
+ *       way) is the sail normal, i.e. the thrust axis;</li>
  *   <li>the cloth outline is the convex hull of the anchors and mast heads
  *       projected onto that plane, in (a, b) coordinates along u and d;</li>
  *   <li>{@code area} is the hull's area, which is the area that pays stress
@@ -44,11 +46,42 @@ public final class SailGeometry {
      */
     private static final double MIN_SPREAD = 1.0e-4;
 
-    /** Cloth belly at the centre, as a fraction of the sheet's smaller extent. */
-    private static final double BULGE_FRACTION = 0.08;
+    /**
+     * How far the controller facing has to lean out of the sail plane before it
+     * is allowed to decide which side of the cloth is the front.
+     *
+     * <p>{@code sin(6 deg)}: below this the facing is essentially in the plane
+     * and flipping the sail on floating-point noise would make the normal flicker.
+     */
+    private static final double FACE_ALIGNMENT_MIN = 0.1;
+
+    /**
+     * How much cloth one sail may carry, as a multiple of the outline's area.
+     *
+     * <p>1.0 means "just enough cloth to cover the outline flat": the sheet is
+     * taut. Above that the cloth is slack and has to go somewhere, and the only
+     * place it can go is out along the sail normal, so the belly is a direct
+     * consequence of how much cloth there is instead of a magic constant.
+     */
+    public static final double MIN_CLOTH = 1.0;
+    public static final double MAX_CLOTH = 2.0;
+
+    /** Enough slack out of the box that a fresh sail reads as a sail. */
+    public static final double DEFAULT_CLOTH = 1.1;
+
+    /**
+     * Extra surface area per block squared of belly height, dimensionless.
+     *
+     * <p>From the bulge profile the mesh uses, {@code z(r) = h cos(pi r / 2R)}:
+     * {@code A = A0 + 1/2 * integral |grad z|^2 = A0 + 2.72 h^2} to second
+     * order (the coefficient is {@code 1.104 * (pi/2)^2}). It is size
+     * independent, which is why a big sail with the same cloth fraction has a
+     * deeper belly: h grows as the square root of the extra cloth.
+     */
+    private static final double AREA_PER_BELLY = 2.7239;
 
     /** Hard cap on the belly in blocks, so a huge sail does not billow absurdly. */
-    private static final double MAX_BULGE = 1.0;
+    private static final double MAX_BULGE = 1.5;
 
     /**
      * Fits the frame of one sail.
@@ -59,7 +92,7 @@ public final class SailGeometry {
      *         (fewer than three, collinear, or all sitting on the yard line)
      */
     public static SailFrame fit(Vec3 axis, List<Vec3> offsets) {
-        return fit(axis, offsets, 0);
+        return fit(axis, offsets, SailOptions.DEFAULT);
     }
 
     /**
@@ -82,9 +115,21 @@ public final class SailGeometry {
      * @return the frame, or {@code null} when the anchors enclose no area
      */
     public static SailFrame fit(Vec3 axis, List<Vec3> offsets, int yardCount) {
+        return fit(axis, offsets, new SailOptions(yardCount, null, DEFAULT_CLOTH));
+    }
+
+    /**
+     * Fits the frame with everything the player can adjust.
+     *
+     * @param options the yard length, the controller facing and the cloth
+     *                amount; see {@link SailOptions}
+     * @return the frame, or {@code null} when the anchors enclose no area
+     */
+    public static SailFrame fit(Vec3 axis, List<Vec3> offsets, SailOptions options) {
         if (offsets.size() < MIN_ANCHORS || axis.lengthSqr() < 1.0e-12) {
             return null;
         }
+        int yardCount = options.yardCount();
         Vec3 u = axis.normalize();
 
         // Work in the plane perpendicular to the yard: the sail plane must
@@ -132,6 +177,26 @@ public final class SailGeometry {
         }
         Vec3 normal = u.cross(down).normalize();
 
+        // The controller's facing decides which side is the front: it is the
+        // one part of the rig a player can rotate after the fact, and "the sail
+        // pushes the way the controller points" is a rule you can see without
+        // reading a manual. Only the normal flips — `down` still points from
+        // the yard towards the cloth, because the cloth hangs from the yard no
+        // matter which way the controller happens to face. That makes the frame
+        // left-handed when it flips, which is harmless: nothing derives the
+        // normal from the winding, and the renderer supplies it per vertex.
+        //
+        // Facing is ignored when it lies in the sail plane (alignment ~ 0): it
+        // then says nothing about which side is front, and following it would
+        // just be noise.
+        Vec3 facing = options.facing();
+        if (facing != null && facing.lengthSqr() > 1.0e-12) {
+            double alignment = normal.dot(facing.normalize());
+            if (Math.abs(alignment) > FACE_ALIGNMENT_MIN && alignment < 0.0) {
+                normal = normal.scale(-1.0);
+            }
+        }
+
         List<Point2> projected = new ArrayList<>(offsets.size());
         for (Vec3 offset : offsets) {
             projected.add(new Point2(offset.dot(u), offset.dot(down)));
@@ -155,7 +220,17 @@ public final class SailGeometry {
 
         double width = maxA - minA;
         double height = maxB - minB;
-        double bulge = Math.min(MAX_BULGE, BULGE_FRACTION * Math.min(width, height));
+        double area = shoelaceArea(hull);
+
+        // Slack cloth has nowhere to go but out of the plane. Solving
+        // (cloth - 1) * area = AREA_PER_BELLY * h^2 for h is the whole
+        // quantification of "how much cloth does this sail have": doubling the
+        // cloth fraction quadruples the belly.
+        double extra = Math.max(0.0, Math.min(MAX_CLOTH, options.cloth()) - 1.0) * area;
+        double bulge = Math.min(MAX_BULGE, Math.sqrt(extra / AREA_PER_BELLY));
+        // A belly deeper than half the sheet's smaller extent would fold the
+        // cloth through itself at the centre.
+        bulge = Math.min(bulge, 0.5 * Math.min(width, height));
 
         // The yard is the span between the mast heads, not the hull width: the
         // spar is something the player placed, and a cloth that overhangs it
@@ -173,7 +248,25 @@ public final class SailGeometry {
         }
 
         return new SailFrame(u, down, normal, List.copyOf(hull),
-                minA, maxA, minB, maxB, yardMinA, yardMaxA, shoelaceArea(hull), bulge);
+                minA, maxA, minB, maxB, yardMinA, yardMaxA, area, bulge);
+    }
+
+    /**
+     * The parts of the rig the player can change without moving a block.
+     *
+     * @param yardCount how many leading entries of the offsets are mast heads
+     * @param facing    the controller's facing, or {@code null} to let the
+     *                  anchors decide which side of the cloth is the front;
+     *                  when it is not parallel to the sail plane, the sail
+     *                  bellies and pushes along it
+     * @param cloth     cloth carried, as a multiple of the outline area; 1.0 is
+     *                  a taut flat sheet, 2.0 is twice the cloth the outline
+     *                  needs. Clamped to {@code [MIN_CLOTH, MAX_CLOTH]}
+     */
+    public record SailOptions(int yardCount, @Nullable Vec3 facing, double cloth) {
+
+        /** What a sail with no yard and no cloth setting used to get. */
+        public static final SailOptions DEFAULT = new SailOptions(0, null, DEFAULT_CLOTH);
     }
 
     /**

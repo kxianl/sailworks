@@ -75,6 +75,17 @@ public final class SailMesh {
      */
     public static final double HALF_THICKNESS = 0.025;
 
+    /**
+     * Range a sail's thickness may be set to, blocks.
+     *
+     * <p>The lower end is thick enough to draw without z-fighting, the upper end
+     * is about as thick as a sail can be before it stops reading as cloth and
+     * starts reading as a plank. Both are clamped by the controller, so a packet
+     * or an old save cannot put the mesh outside this range.
+     */
+    public static final double MIN_HALF_THICKNESS = 0.005;
+    public static final double MAX_HALF_THICKNESS = 0.1;
+
     /** Step used while searching for free space along the normal, blocks. */
     private static final double ROUTE_STEP = 0.05;
 
@@ -148,6 +159,22 @@ public final class SailMesh {
      * @param solid  block test used for routing; {@link #OPEN_AIR} to skip it
      */
     public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid) {
+        return build(frame, unfurl, solid, HALF_THICKNESS);
+    }
+
+    /**
+     * Builds the mesh with an explicit sheet thickness.
+     *
+     * <p>The thickness only changes the routing, never the grid: it is the
+     * clearance each side needs from a block. The renderer draws the same two
+     * layers, so a sail set to be thick is also routed to be thick — the two
+     * must never disagree, or the visible edge goes back inside a beam.
+     *
+     * @param halfThickness half the sheet's thickness, blocks; clamped to
+     *                      {@code [MIN_HALF_THICKNESS, MAX_HALF_THICKNESS]}
+     */
+    public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness) {
+        double thickness = Mth.clamp(halfThickness, MIN_HALF_THICKNESS, MAX_HALF_THICKNESS);
         List<Point2> hull = frame.hull();
         if (hull.size() < SailGeometry.MIN_ANCHORS) {
             return Mesh.EMPTY;
@@ -209,11 +236,11 @@ public final class SailMesh {
             }
         }
 
-        route(frame, a, b, offset, spokes, rings, pinned, solid);
+        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness);
         smooth(offset, spokes, rings);
         // The relaxation can drag a vertex back into the block it had just been
         // pushed out of, so routing runs once more, afterwards.
-        route(frame, a, b, offset, spokes, rings, pinned, solid);
+        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness);
 
         List<Vertex> vertices = new ArrayList<>(rows * spokes);
         for (int k = 0; k < rows * spokes; k++) {
@@ -305,7 +332,8 @@ public final class SailMesh {
      * through it. Only the corners have to touch their block exactly.
      */
     private static void route(SailFrame frame, double[] a, double[] b, double[] offset,
-                              int spokes, int rings, boolean[] pinned, SolidQuery solid) {
+                              int spokes, int rings, boolean[] pinned, SolidQuery solid,
+                              double thickness) {
         for (int r = 0; r <= rings; r++) {
             boolean outline = r == rings;
             for (int i = 0; i < spokes; i++) {
@@ -313,7 +341,7 @@ public final class SailMesh {
                     continue;
                 }
                 int k = r * spokes + i;
-                offset[k] = routeOne(frame, a[k], b[k], offset[k], solid);
+                offset[k] = routeOne(frame, a[k], b[k], offset[k], solid, thickness);
             }
         }
     }
@@ -329,18 +357,19 @@ public final class SailMesh {
      * free sample happened to be, which makes the cloth hug obstacles in
      * visible stair-steps.
      */
-    private static double routeOne(SailFrame frame, double a, double b, double offset, SolidQuery solid) {
-        if (fits(frame, a, b, offset, solid)) {
+    private static double routeOne(SailFrame frame, double a, double b, double offset, SolidQuery solid,
+                                   double thickness) {
+        if (fits(frame, a, b, offset, solid, thickness)) {
             return offset;
         }
         double preferred = offset >= 0.0 ? 1.0 : -1.0;
         for (double step = ROUTE_STEP; step <= MAX_ROUTE; step += ROUTE_STEP) {
             double near = offset + preferred * step;
-            if (fits(frame, a, b, near, solid)) {
+            if (fits(frame, a, b, near, solid, thickness)) {
                 return near + preferred * ROUTE_MARGIN;
             }
             double far = offset - preferred * step;
-            if (fits(frame, a, b, far, solid)) {
+            if (fits(frame, a, b, far, solid, thickness)) {
                 return far - preferred * ROUTE_MARGIN;
             }
         }
@@ -353,9 +382,10 @@ public final class SailMesh {
      * True when neither face of the sheet, at this centre-line offset, is
      * inside a block.
      */
-    private static boolean fits(SailFrame frame, double a, double b, double offset, SolidQuery solid) {
-        return !solid.isSolid(frame.point(a, b, offset + HALF_THICKNESS))
-                && !solid.isSolid(frame.point(a, b, offset - HALF_THICKNESS));
+    private static boolean fits(SailFrame frame, double a, double b, double offset, SolidQuery solid,
+                                double thickness) {
+        return !solid.isSolid(frame.point(a, b, offset + thickness))
+                && !solid.isSolid(frame.point(a, b, offset - thickness));
     }
 
     /**

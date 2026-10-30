@@ -84,8 +84,14 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     public SailControllerRenderer(BlockEntityRendererProvider.Context context) {
     }
 
-    /** One cached mesh and the inputs it was built from. */
-    private record Cached(SailFrame frame, Vec3 origin, float unfurl, Mesh mesh) {
+    /**
+     * One cached mesh and the inputs it was built from.
+     *
+     * <p>Thickness is part of the key, not just of the mesh: it is the clearance
+     * the routing uses, so changing it in the rigging screen has to rebuild even
+     * while the sail is standing still.
+     */
+    private record Cached(SailFrame frame, Vec3 origin, float unfurl, float thickness, Mesh mesh) {
     }
 
     /**
@@ -118,20 +124,21 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
         Vec3 origin = frameOriginLocal(be);
         float unfurl = be.getClientUnfurl(partialTick);
-        Mesh mesh = meshFor(be, frame, origin, unfurl);
+        float thickness = be.getHalfThickness();
+        Mesh mesh = meshFor(be, frame, origin, unfurl, thickness);
 
         VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
         PoseStack.Pose pose = poseStack.last();
 
         if (unfurl < MIN_VISIBLE_UNFURL || mesh.isEmpty()) {
-            drawRoll(consumer, pose, frame, origin, be.getDyeColor(), packedLight, packedOverlay);
+            drawRoll(consumer, pose, frame, origin, be.getDyeColor(), be.getCloth(), packedLight, packedOverlay);
             return;
         }
 
         // Dyeing multiplies the light canvas texture, so the weave survives.
         DyeColor dye = be.getDyeColor();
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
-        drawSheet(consumer, pose, frame, origin, mesh, rgb, packedLight, packedOverlay);
+        drawSheet(consumer, pose, frame, origin, mesh, thickness, rgb, packedLight, packedOverlay);
         // The yard is a spar, not cloth: it keeps the plain texture.
         drawYard(consumer, pose, frame, origin, packedLight, packedOverlay);
     }
@@ -152,17 +159,19 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * Returns the cached mesh, rebuilding it when the sail, the origin or the
      * unfurl value has moved far enough to matter.
      */
-    private Mesh meshFor(SailControllerBlockEntity be, SailFrame frame, Vec3 origin, float unfurl) {
+    private Mesh meshFor(SailControllerBlockEntity be, SailFrame frame, Vec3 origin, float unfurl,
+                         float thickness) {
         Cached cached = cache.get(be);
         if (cached != null
                 && cached.frame() == frame
                 && cached.origin().equals(origin)
-                && Math.abs(cached.unfurl() - unfurl) < REBUILD_EPSILON) {
+                && Math.abs(cached.unfurl() - unfurl) < REBUILD_EPSILON
+                && Math.abs(cached.thickness() - thickness) < 1.0e-4f) {
             return cached.mesh();
         }
 
-        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be));
-        cache.put(be, new Cached(frame, origin, unfurl, mesh));
+        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness);
+        cache.put(be, new Cached(frame, origin, unfurl, thickness, mesh));
         return mesh;
     }
 
@@ -217,21 +226,22 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * same triangle it would from three vertices.
      */
     private static void drawSheet(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                                  Vec3 origin, Mesh mesh, int rgb, int light, int overlay) {
+                                  Vec3 origin, Mesh mesh, float thickness, int rgb, int light, int overlay) {
         List<Vertex> vertices = mesh.vertices();
         Vec3 front = frame.normal();
         Vec3 back = front.scale(-1);
-        // Two layers, HALF_THICKNESS apart, each with the normal pointing out of
+        // Two layers, `thickness` apart, each with the normal pointing out of
         // its own side. A single layer would be invisible edge-on and would
         // z-fight any block face it lies against; the routing already keeps
-        // both faces out of blocks, so this is drawing what the mesh promised.
+        // both faces out of blocks at this same distance, so this is drawing
+        // exactly what the mesh promised.
         for (Triangle triangle : mesh.triangles()) {
-            layer(consumer, pose, frame, origin, vertices, triangle, SailMesh.HALF_THICKNESS,
+            layer(consumer, pose, frame, origin, vertices, triangle, thickness,
                     front, rgb, light, overlay);
-            layer(consumer, pose, frame, origin, vertices, triangle, -SailMesh.HALF_THICKNESS,
+            layer(consumer, pose, frame, origin, vertices, triangle, -thickness,
                     back, rgb, light, overlay);
         }
-        drawRim(consumer, pose, frame, origin, mesh, rgb, light, overlay);
+        drawRim(consumer, pose, frame, origin, mesh, thickness, rgb, light, overlay);
     }
 
     /** One triangle of the sheet, submitted as a degenerate quad at one layer. */
@@ -258,7 +268,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * to a block.
      */
     private static void drawRim(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
-                                Mesh mesh, int rgb, int light, int overlay) {
+                                Mesh mesh, float thickness, int rgb, int light, int overlay) {
         List<Vertex> vertices = mesh.vertices();
         int spokes = mesh.spokes();
         int start = mesh.rings() * spokes;
@@ -271,10 +281,10 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             }
             // Outward in the plane: the edge crossed with the sheet normal.
             Vec3 normal = edge.cross(frame.normal()).normalize();
-            vertex(consumer, pose, frame, origin, from, SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, to, SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, to, -SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, from, -SailMesh.HALF_THICKNESS, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, from, thickness, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, to, thickness, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, to, -thickness, normal, rgb, light, overlay);
+            vertex(consumer, pose, frame, origin, from, -thickness, normal, rgb, light, overlay);
         }
     }
 
@@ -296,12 +306,16 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * stretching out to the widest anchor.
      */
     private static void drawRoll(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                                 Vec3 origin, DyeColor dye, int light, int overlay) {
+                                 Vec3 origin, DyeColor dye, float cloth, int light, int overlay) {
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
         Vec3 base = origin.add(frame.point(frame.yardMinA(), frame.minB(), 0.0));
         Vec3 along = frame.axis().scale(frame.yardLength());
-        Vec3 side = frame.down().scale(0.09);
-        Vec3 up = frame.normal().scale(0.09);
+        // A rolled sail is only as fat as the cloth on it: the same area factor
+        // that makes the sheet belly makes the bundle thick (as its square root,
+        // because the cross-section is what grows).
+        double radius = 0.09 * Math.sqrt(Math.max(0.5, cloth));
+        Vec3 side = frame.down().scale(radius);
+        Vec3 up = frame.normal().scale(radius);
         box(consumer, pose, base, along, side, up, frame.normal(), rgb, light, overlay);
     }
 
