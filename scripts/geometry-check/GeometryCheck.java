@@ -116,6 +116,7 @@ public final class GeometryCheck {
 
         checkMesh(horizontal);
         checkRouting(horizontal);
+        checkYard();
 
         System.out.println(failures == 0 ? "ALL CHECKS PASSED" : failures + " CHECK(S) FAILED");
         if (failures != 0) {
@@ -267,6 +268,58 @@ public final class GeometryCheck {
             }
         }
         return false;
+    }
+
+    /**
+     * The yard is the segment between the two mast heads, and the furling axis
+     * is that segment's direction — not the controller's facing.
+     *
+     * <p>The cloth is deliberately wider than the spar here: a sail whose
+     * anchors reach past both masts still hangs from the masts, so the roll and
+     * the spar must not stretch out to the widest anchor.
+     */
+    private static void checkYard() {
+        Vec3 fallback = new Vec3(0, 1, 0);
+        // Mast 0 is the frame origin, mast 1 is two blocks along +X.
+        List<Vec3> rig = List.of(
+                new Vec3(0, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-1, -3, 0), new Vec3(3, -3, 0), new Vec3(1, -3, 0));
+
+        expectVector("yard: axis runs from one mast to the other",
+                SailGeometry.yardAxis(rig.get(0), rig.get(1), fallback), new Vec3(2, 0, 0));
+        expectVector("yard: one mast alone falls back to the controller axis",
+                SailGeometry.yardAxis(rig.get(0), rig.get(0), fallback), fallback);
+
+        SailFrame framed = SailGeometry.fit(new Vec3(1, 0, 0), rig, 2);
+        check("yard: frame exists", framed != null, null);
+        if (framed == null) {
+            return;
+        }
+        check("yard: the spar is the segment between the masts",
+                near(framed.yardLength(), 2.0), framed.yardLength());
+        check("yard: the cloth is wider than the spar", near(framed.width(), 4.0), framed.width());
+        check("yard: the spar starts at the first mast", near(framed.yardMinA(), 0.0), framed.yardMinA());
+        check("yard: the spar is the top edge of the cloth", near(framed.minB(), 0.0), framed.minB());
+
+        // No yard bound: the whole hull width is used, which is what every sail
+        // built before masts existed saw, and what a one-mast sail still sees.
+        SailFrame flat = SailGeometry.fit(new Vec3(1, 0, 0), rig);
+        check("yard: without masts the whole hull is the spar",
+                flat != null && near(flat.yardLength(), flat.width()),
+                flat == null ? null : flat.yardLength() + " vs " + flat.width());
+
+        // Diagonal masts: nothing here may assume the yard is axis-aligned.
+        Vec3 diagonalAxis = SailGeometry.yardAxis(new Vec3(0, 0, 0), new Vec3(3, 0, 3), fallback);
+        SailFrame diagonal = SailGeometry.fit(diagonalAxis, List.of(
+                new Vec3(0, 0, 0), new Vec3(3, 0, 3),
+                new Vec3(-1, -2, 1), new Vec3(4, -2, -1), new Vec3(1, -3, 0)), 2);
+        check("yard: a diagonal yard still fits", diagonal != null, null);
+        if (diagonal != null) {
+            check("yard: a diagonal yard keeps its own direction",
+                    near(Math.abs(diagonal.axis().dot(diagonalAxis.normalize())), 1.0), diagonal.axis());
+            check("yard: the diagonal spar is the top edge again",
+                    near(diagonal.minB(), 0.0), diagonal.minB());
+        }
     }
 
     /** Area of a triangle projected onto the (a, b) plane, blocks squared. */

@@ -12,7 +12,7 @@ import java.util.List;
  * Triangular cloth mesh for one sail.
  *
  * <p>Coordinates are the {@link SailFrame} plane coordinates: {@code a} runs
- * along the yard (the controller's rotation axis), {@code b} runs from the yard
+ * along the yard (the line through the two mast heads), {@code b} runs from the yard
  * down towards the anchors, and {@code offset} is the billow along the frame
  * normal. One unit is one block. The caller turns an (a, b, offset) triple into
  * a position with {@link SailFrame#point}.
@@ -79,7 +79,7 @@ public final class SailMesh {
      *
      * <p>The point is in frame space (relative to the frame origin, i.e. the
      * mast or the controller centre), so the implementation only has to add its
-     * own world origin. Returning {@code true} for the controller, the mast and
+     * own world origin. Returning {@code true} for the controller, the masts and
      * the anchor blocks themselves would push the cloth away from the very
      * points it is tied to, so the caller excludes them.
      */

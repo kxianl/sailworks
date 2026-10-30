@@ -26,13 +26,13 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Binds sail anchors and a mast head to a controller by hand, the way Create's
- * stock link binds inventories to a stock ticker.
+ * Binds sail anchors and the two mast heads to a controller by hand, the way
+ * Create's stock link binds inventories to a stock ticker.
  *
  * <p>Flow:
  * <ol>
  *   <li>right-click anchors to toggle them in the link's selection;</li>
- *   <li>optionally right-click one mast head to carry it along;</li>
+ *   <li>right-click two mast heads — the yard is the line between them;</li>
  *   <li>right-click the controller to hand the selection over;</li>
  *   <li>shift-right-click the controller to clear every binding it has.</li>
  * </ol>
@@ -48,7 +48,10 @@ import java.util.List;
 public class SailLinkItem extends Item {
 
     private static final String TAG_ANCHORS = "Anchors";
-    private static final String TAG_MAST = "Mast";
+    private static final String TAG_MASTS = "Masts";
+
+    /** Single-mast tag written by versions before the yard took two blocks. */
+    private static final String TAG_LEGACY_MAST = "Mast";
     private static final String TAG_DIMENSION = "Dimension";
 
     public SailLinkItem(Properties properties) {
@@ -90,9 +93,9 @@ public class SailLinkItem extends Item {
     /**
      * Commits whatever the link carries to a controller.
      *
-     * <p>The mast is bound first so that the anchor projection, and therefore
-     * the area reported in the message, is already measured from the final
-     * yard line.
+     * <p>The masts are bound first so that the axis, the anchor projection and
+     * therefore the area reported in the message are all measured against the
+     * final yard line.
      */
     private static void useOnController(Level level, Player player, ItemStack stack,
                                         SailControllerBlockEntity controller) {
@@ -103,14 +106,14 @@ public class SailLinkItem extends Item {
         }
 
         List<BlockPos> selected = selection(stack);
-        BlockPos mast = mastSelection(stack);
-        if (selected.isEmpty() && mast == null) {
+        List<BlockPos> masts = mastSelection(stack);
+        if (selected.isEmpty() && masts.isEmpty()) {
             player.displayClientMessage(Component.translatable("sailworks.message.status",
                     controller.getAnchorCount(), String.format("%.1f", controller.getSailArea())), true);
             return;
         }
 
-        boolean mastBound = mast != null && controller.bindMast(mast);
+        int boundMasts = masts.isEmpty() ? controller.getMasts().size() : controller.bindMasts(masts);
         int before = controller.getAnchorCount();
         int bound = selected.isEmpty() ? before : controller.bindAnchors(selected);
         int added = bound - before;
@@ -126,9 +129,8 @@ public class SailLinkItem extends Item {
         if (skipped > 0) {
             message.append(Component.translatable("sailworks.message.link_skipped", skipped));
         }
-        if (mastBound) {
-            message.append(Component.translatable("sailworks.message.link_mast"));
-        }
+        message.append(Component.translatable("sailworks.message.link_mast", boundMasts,
+                SailControllerBlockEntity.MAST_SLOTS));
         player.displayClientMessage(message, true);
         level.playSound(null, controller.getBlockPos(), SoundEvents.ITEM_FRAME_ADD_ITEM,
                 SoundSource.PLAYERS, 0.7f, 1.0f);
@@ -154,65 +156,86 @@ public class SailLinkItem extends Item {
     }
 
     /**
-     * Toggles the mast head carried by the link.
+     * Toggles one mast head in the link's selection.
      *
-     * <p>A controller has exactly one mast, so a second right-click replaces
-     * the first; right-clicking the same mast again drops it. Anchors are kept,
-     * because a player who changes their mind about the mast has not changed
-     * their mind about the sail.
+     * <p>A sail takes exactly {@link SailControllerBlockEntity#MAST_SLOTS} mast
+     * heads, so a third one is refused rather than silently replacing one of
+     * the first two: which end of the yard the player meant is not something
+     * the link can guess. Right-clicking a selected mast again drops it.
+     * Anchors are kept either way.
      */
     private static void toggleMast(Level level, Player player, ItemStack stack, BlockPos pos) {
         String dimension = level.dimension().location().toString();
         boolean sameLevel = dimension.equals(dimensionOf(stack));
         List<BlockPos> anchors = sameLevel ? selection(stack) : List.of();
-        BlockPos current = sameLevel ? mastSelection(stack) : null;
+        List<BlockPos> masts = sameLevel ? new ArrayList<>(mastSelection(stack)) : new ArrayList<>();
 
-        BlockPos selected = pos.immutable().equals(current) ? null : pos.immutable();
-        store(stack, anchors, selected, dimension);
+        BlockPos mast = pos.immutable();
+        String message;
+        if (masts.remove(mast)) {
+            message = "sailworks.message.mast_cleared";
+        } else if (masts.size() >= SailControllerBlockEntity.MAST_SLOTS) {
+            message = "sailworks.message.mast_full";
+        } else {
+            masts.add(mast);
+            message = "sailworks.message.mast_selected";
+        }
+        store(stack, anchors, masts, dimension);
 
-        player.displayClientMessage(Component.translatable(
-                selected == null ? "sailworks.message.mast_cleared" : "sailworks.message.mast_selected"), true);
+        player.displayClientMessage(Component.translatable(message, masts.size(),
+                SailControllerBlockEntity.MAST_SLOTS), true);
         level.playSound(null, pos, SoundEvents.ITEM_FRAME_ROTATE_ITEM, SoundSource.PLAYERS, 0.6f, 1.2f);
     }
 
     private static List<BlockPos> selection(ItemStack stack) {
-        ListTag list = tag(stack).getList(TAG_ANCHORS, Tag.TAG_LONG);
-        List<BlockPos> anchors = new ArrayList<>(list.size());
-        for (int i = 0; i < list.size(); i++) {
-            anchors.add(BlockPos.of(((LongTag) list.get(i)).getAsLong()));
-        }
-        return anchors;
+        return readPositions(tag(stack), TAG_ANCHORS, Integer.MAX_VALUE);
     }
 
-    private static BlockPos mastSelection(ItemStack stack) {
+    private static List<BlockPos> mastSelection(ItemStack stack) {
         CompoundTag tag = tag(stack);
-        return tag.contains(TAG_MAST) ? BlockPos.of(tag.getLong(TAG_MAST)) : null;
+        List<BlockPos> masts = readPositions(tag, TAG_MASTS, SailControllerBlockEntity.MAST_SLOTS);
+        if (masts.isEmpty() && tag.contains(TAG_LEGACY_MAST)) {
+            masts.add(BlockPos.of(tag.getLong(TAG_LEGACY_MAST)));
+        }
+        return masts;
+    }
+
+    private static List<BlockPos> readPositions(CompoundTag tag, String key, int limit) {
+        ListTag list = tag.getList(key, Tag.TAG_LONG);
+        List<BlockPos> positions = new ArrayList<>(Math.min(list.size(), limit));
+        for (int i = 0; i < list.size() && positions.size() < limit; i++) {
+            positions.add(BlockPos.of(((LongTag) list.get(i)).getAsLong()));
+        }
+        return positions;
     }
 
     private static String dimensionOf(ItemStack stack) {
         return tag(stack).getString(TAG_DIMENSION);
     }
 
-    private static void store(ItemStack stack, List<BlockPos> anchors, BlockPos mast, String dimension) {
+    private static void store(ItemStack stack, List<BlockPos> anchors, List<BlockPos> masts,
+                              String dimension) {
         CompoundTag tag = tag(stack);
-        ListTag list = new ListTag();
-        for (BlockPos anchor : anchors) {
-            list.add(LongTag.valueOf(anchor.asLong()));
-        }
-        tag.put(TAG_ANCHORS, list);
-        if (mast != null) {
-            tag.putLong(TAG_MAST, mast.asLong());
-        } else {
-            tag.remove(TAG_MAST);
-        }
+        tag.put(TAG_ANCHORS, writePositions(anchors));
+        tag.put(TAG_MASTS, writePositions(masts));
+        tag.remove(TAG_LEGACY_MAST);
         tag.putString(TAG_DIMENSION, dimension);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
+    }
+
+    private static ListTag writePositions(List<BlockPos> positions) {
+        ListTag list = new ListTag();
+        for (BlockPos pos : positions) {
+            list.add(LongTag.valueOf(pos.asLong()));
+        }
+        return list;
     }
 
     private static void clearSelection(ItemStack stack) {
         CompoundTag tag = tag(stack);
         tag.remove(TAG_ANCHORS);
-        tag.remove(TAG_MAST);
+        tag.remove(TAG_MASTS);
+        tag.remove(TAG_LEGACY_MAST);
         stack.set(DataComponents.CUSTOM_DATA, CustomData.of(tag));
     }
 
@@ -226,9 +249,10 @@ public class SailLinkItem extends Item {
                                 TooltipFlag flag) {
         tooltip.add(Component.translatable("sailworks.tooltip.link_selected", selection(stack).size())
                 .withStyle(ChatFormatting.GRAY));
-        if (mastSelection(stack) != null) {
-            tooltip.add(Component.translatable("sailworks.tooltip.link_mast")
-                    .withStyle(ChatFormatting.GRAY));
+        List<BlockPos> masts = mastSelection(stack);
+        if (!masts.isEmpty()) {
+            tooltip.add(Component.translatable("sailworks.tooltip.link_mast", masts.size(),
+                    SailControllerBlockEntity.MAST_SLOTS).withStyle(ChatFormatting.GRAY));
         }
         tooltip.add(Component.translatable("sailworks.tooltip.link_usage")
                 .withStyle(ChatFormatting.DARK_GRAY));

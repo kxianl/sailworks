@@ -22,11 +22,12 @@ import java.util.List;
  *
  * <p>Model:
  * <ul>
- *   <li>{@code axis} (u) is the furling yard, the controller's rotation axis;</li>
+ *   <li>{@code axis} (u) is the furling yard: the line through the two mast
+ *       heads, or the controller's rotation axis when no yard is bound;</li>
  *   <li>{@code down} (d) is the in-plane direction the anchors spread along;</li>
  *   <li>{@code normal} (n = u x d) is the sail normal, i.e. the thrust axis;</li>
- *   <li>the cloth outline is the convex hull of the anchors projected onto
- *       that plane, in (a, b) coordinates along u and d;</li>
+ *   <li>the cloth outline is the convex hull of the anchors and mast heads
+ *       projected onto that plane, in (a, b) coordinates along u and d;</li>
  *   <li>{@code area} is the hull's area, which is the area that pays stress
  *       and scales thrust.</li>
  * </ul>
@@ -52,12 +53,35 @@ public final class SailGeometry {
     /**
      * Fits the frame of one sail.
      *
-     * @param axis    the controller's rotation axis, any length, non-zero
-     * @param offsets anchor centres minus the controller centre, same space
+     * @param axis    the yard direction, any length, non-zero
+     * @param offsets anchor centres minus the frame origin, same space
      * @return the frame, or {@code null} when the anchors enclose no area
      *         (fewer than three, collinear, or all sitting on the yard line)
      */
     public static SailFrame fit(Vec3 axis, List<Vec3> offsets) {
+        return fit(axis, offsets, 0);
+    }
+
+    /**
+     * Fits the frame of one sail, with the yard given explicitly.
+     *
+     * <p>The yard is the physical spar the cloth hangs from, so where it starts
+     * and ends is a property of the rig, not of the anchor hull: a sail whose
+     * anchors reach past both mast heads still has a yard only as long as the
+     * masts. Pass the mast offsets as the first {@code yardCount} entries of
+     * {@link #offsets} — keeping them in the same list means the yard points and
+     * the hull can never disagree about which blocks they are.
+     *
+     * @param axis     the yard direction, any length, non-zero
+     * @param offsets  anchor centres minus the frame origin, same space; the
+     *                 first {@code yardCount} entries are the mast heads
+     * @param yardCount how many leading entries of {@code offsets} are mast
+     *                  heads; below two there is no yard and the whole hull
+     *                  width is used, which is what a sail hung from a single
+     *                  point did before masts existed
+     * @return the frame, or {@code null} when the anchors enclose no area
+     */
+    public static SailFrame fit(Vec3 axis, List<Vec3> offsets, int yardCount) {
         if (offsets.size() < MIN_ANCHORS || axis.lengthSqr() < 1.0e-12) {
             return null;
         }
@@ -133,23 +157,64 @@ public final class SailGeometry {
         double height = maxB - minB;
         double bulge = Math.min(MAX_BULGE, BULGE_FRACTION * Math.min(width, height));
 
+        // The yard is the span between the mast heads, not the hull width: the
+        // spar is something the player placed, and a cloth that overhangs it
+        // still hangs from the spar.
+        double yardMinA = minA;
+        double yardMaxA = maxA;
+        if (yardCount >= 2 && yardCount <= offsets.size()) {
+            yardMinA = Double.MAX_VALUE;
+            yardMaxA = -Double.MAX_VALUE;
+            for (int i = 0; i < yardCount; i++) {
+                double a = offsets.get(i).dot(u);
+                yardMinA = Math.min(yardMinA, a);
+                yardMaxA = Math.max(yardMaxA, a);
+            }
+        }
+
         return new SailFrame(u, down, normal, List.copyOf(hull),
-                minA, maxA, minB, maxB, shoelaceArea(hull), bulge);
+                minA, maxA, minB, maxB, yardMinA, yardMaxA, shoelaceArea(hull), bulge);
     }
 
     /**
-     * The fitted sail, all vectors relative to the controller centre.
+     * The furling axis implied by a yard: the direction from one mast head to
+     * the other.
+     *
+     * <p>Falls back to {@code fallback} when the two masts are in the same
+     * place, which cannot happen with two distinct blocks but does happen while
+     * only one mast is bound and the second slot is empty.
+     *
+     * @param from centre of the first mast head
+     * @param to   centre of the second mast head
+     * @param fallback direction to use when the yard is degenerate
+     */
+    public static Vec3 yardAxis(Vec3 from, Vec3 to, Vec3 fallback) {
+        Vec3 along = to.subtract(from);
+        return along.lengthSqr() > 1.0e-12 ? along : fallback;
+    }
+
+    /**
+     * The fitted sail, all vectors relative to the frame origin (the first mast
+     * head, or the controller when no yard is bound).
      *
      * <p>{@code hull} is counter-clockwise in the (a, b) plane and has no
-     * repeated closing point.
+     * repeated closing point. {@code minA}/{@code maxA} bound the cloth;
+     * {@code yardMinA}/{@code yardMaxA} bound the spar, which is the segment
+     * between the mast heads and may be shorter than the cloth.
      */
     public record SailFrame(Vec3 axis, Vec3 down, Vec3 normal,
                             List<Point2> hull, double minA, double maxA,
-                            double minB, double maxB, double area, double bulge) {
+                            double minB, double maxB, double yardMinA, double yardMaxA,
+                            double area, double bulge) {
 
         /** Sheet extent along the yard, blocks. */
         public double width() {
             return maxA - minA;
+        }
+
+        /** Spar length, blocks. */
+        public double yardLength() {
+            return yardMaxA - yardMinA;
         }
 
         /** Sheet extent away from the yard, blocks. */

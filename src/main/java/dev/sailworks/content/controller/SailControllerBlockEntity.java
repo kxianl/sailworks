@@ -52,14 +52,14 @@ import java.util.List;
  * untouched.
  *
  * <p>The block entity also owns everything derived from the rig: the bound
- * anchor list and the optional mast head (both in the controller's own block
- * space), the sail frame fitted to them, the dye colour and the client-side
- * render state. Nothing here is per-anchor state; the anchor and mast blocks
- * are stateless.
+ * anchor list and the two mast heads (all in the controller's own block space),
+ * the sail frame fitted to them, the dye colour and the client-side render
+ * state. Nothing here is per-anchor state; the anchor and mast blocks are
+ * stateless.
  *
  * <p>Anchors are bound by hand, with the sail link item, and never discovered
  * by scanning. That is deliberate: a scan has to decide which blocks are "near"
- * a controller, which is wrong as soon as two sails share a mast, and it cannot
+ * a controller, which is wrong as soon as two sails share a yard, and it cannot
  * see blocks in a Sable sub-level without guessing how the level loads chunks.
  * A binding is just a position the player pointed at, validated against the
  * controller's own level.
@@ -99,17 +99,24 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     private final List<BlockPos> anchors = new ArrayList<>();
 
     /**
-     * Bound mast head, or {@code null} to hang the sail from the controller.
-     *
-     * <p>The mast is only a reference point: it carries no state and no
-     * kinetic connection. It matters because the cloth furls towards the yard,
-     * and the yard is the line through the mast, not necessarily a line
-     * through the controller. Both ends of that line are stored in the same
-     * block space as the anchors, for the same reason: the controller is the
-     * only place sail state lives.
+     * How many mast heads one sail takes. Two, because two points define the
+     * yard line and a line is all the geometry needs; more would only be more
+     * blocks to break.
      */
-    @Nullable
-    private BlockPos mast;
+    public static final int MAST_SLOTS = 2;
+
+    /**
+     * Bound mast heads, in the controller's block space, at most {@link
+     * #MAST_SLOTS}.
+     *
+     * <p>The masts carry no state and no kinetic connection: they are the two
+     * ends of the yard, the spar the cloth hangs from. That makes the geometry
+     * purely local to the sail — the axis is the line through these two blocks,
+     * so nothing has to be inferred from the controller's facing, and a rig
+     * built at any angle works without the player having to think about which
+     * way the shaft points.
+     */
+    private final List<BlockPos> masts = new ArrayList<>();
 
     /** Revalidation runs every second: bound anchors can be broken. */
     private int anchorCheckCountdown;
@@ -212,9 +219,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             anchorTags.add(LongTag.valueOf(anchor.asLong()));
         }
         tag.put("Anchors", anchorTags);
-        if (mast != null) {
-            tag.putLong("Mast", mast.asLong());
+        ListTag mastTags = new ListTag();
+        for (BlockPos mast : masts) {
+            mastTags.add(LongTag.valueOf(mast.asLong()));
         }
+        tag.put("Masts", mastTags);
         if (dye != null) {
             tag.putString("Dye", dye.getSerializedName());
         }
@@ -230,7 +239,17 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         for (int i = 0; i < anchorTags.size(); i++) {
             anchors.add(BlockPos.of(((LongTag) anchorTags.get(i)).getAsLong()));
         }
-        mast = tag.contains("Mast") ? BlockPos.of(tag.getLong("Mast")) : null;
+        masts.clear();
+        ListTag mastTags = tag.getList("Masts", Tag.TAG_LONG);
+        for (int i = 0; i < mastTags.size() && masts.size() < MAST_SLOTS; i++) {
+            masts.add(BlockPos.of(((LongTag) mastTags.get(i)).getAsLong()));
+        }
+        // Saves from before masts came in pairs stored a single "Mast". Reading
+        // it as the first of two keeps the old yard line instead of silently
+        // dropping the block the player placed.
+        if (masts.isEmpty() && tag.contains("Mast")) {
+            masts.add(BlockPos.of(tag.getLong("Mast")));
+        }
         // byName returns the fallback (null) for an unknown name, which is what
         // an old save or a removed colour should degrade to.
         dye = tag.contains("Dye") ? DyeColor.byName(tag.getString("Dye"), null) : null;
@@ -300,75 +319,92 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
-     * Binds the mast head the sail hangs from.
+     * Binds mast heads as the two ends of the yard.
      *
      * <p>Server only, and validated the same way as an anchor: wrong block in
-     * the controller's own space, or too far away, means the binding is
-     * refused rather than stored and discovered later.
+     * the controller's own space, or too far away, means the binding is refused
+     * rather than stored and discovered later. Only the first {@link
+     * #MAST_SLOTS} candidates are kept; the list is cleared first, because the
+     * link always sends the whole selection.
      *
-     * @return true if the mast is now bound to {@code candidate}
+     * @return how many mast heads are bound after the call
      */
-    public boolean bindMast(BlockPos candidate) {
+    public int bindMasts(List<BlockPos> candidates) {
         if (level == null || level.isClientSide) {
-            return false;
-        }
-        BlockPos pos = candidate.immutable();
-        if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_MAST.get()) && level.isLoaded(pos)) {
-            return false;
+            return masts.size();
         }
         double maxSpan = SailworksConfig.MAX_SPAN.get();
-        if (distSqr(worldPosition, pos) > maxSpan * maxSpan) {
-            return false;
+        double maxSpanSq = maxSpan * maxSpan;
+
+        List<BlockPos> valid = new ArrayList<>(MAST_SLOTS);
+        for (BlockPos candidate : candidates) {
+            if (valid.size() >= MAST_SLOTS) {
+                break;
+            }
+            BlockPos pos = candidate.immutable();
+            if (valid.contains(pos)) {
+                continue;
+            }
+            // Same fallback as the anchors: a level that cannot see its chunks
+            // reports air, and the click already proved the block is a mast.
+            if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_MAST.get()) && level.isLoaded(pos)) {
+                continue;
+            }
+            if (distSqr(worldPosition, pos) > maxSpanSq) {
+                continue;
+            }
+            valid.add(pos);
         }
-        if (pos.equals(mast)) {
-            return true;
+
+        if (valid.equals(masts)) {
+            return masts.size();
         }
-        mast = pos;
+        masts.clear();
+        masts.addAll(valid);
         invalidateFrame();
         setChanged();
         sendData();
-        return true;
+        return masts.size();
     }
 
-    /** The bound mast head, or {@code null} when the sail hangs from the controller. */
-    @Nullable
-    public BlockPos getMast() {
-        return mast;
+    /** The bound mast heads, up to {@link #MAST_SLOTS}; empty means no yard. */
+    public List<BlockPos> getMasts() {
+        return List.copyOf(masts);
     }
 
     /**
      * The point the sail frame is measured from, and the line it furls towards.
      *
-     * <p>The mesh, the renderer and every (a, b) coordinate use this as their
-     * origin, so binding a mast moves the whole sail without touching the
-     * anchors.
+     * <p>With a yard bound this is the first mast head, which sits on the yard
+     * line; without one it is the controller. The mesh, the renderer and every
+     * (a, b) coordinate use this as their origin, so binding a mast moves the
+     * whole sail without touching the anchors.
      */
     public BlockPos getFrameOrigin() {
-        return mast != null ? mast : worldPosition;
+        return masts.isEmpty() ? worldPosition : masts.get(0);
     }
 
     /** Drops every binding. The anchors themselves are untouched. */
     public void unbindAll() {
-        if (anchors.isEmpty()) {
+        if (anchors.isEmpty() && masts.isEmpty()) {
             return;
         }
         anchors.clear();
-        mast = null;
+        masts.clear();
         invalidateFrame();
         setChanged();
         sendData();
     }
 
-    /** Drops anchors and a mast that no longer exist. Unloaded chunks are left alone. */
+    /** Drops anchors and masts that no longer exist. Unloaded chunks are left alone. */
     private void revalidateAnchors() {
-        if (anchors.isEmpty() && mast == null) {
+        if (anchors.isEmpty() && masts.isEmpty()) {
             return;
         }
         boolean changed = anchors.removeIf(pos -> level.isLoaded(pos)
                 && !level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get()));
-        if (mast != null && level.isLoaded(mast)
-                && !level.getBlockState(mast).is(SailworksBlocks.SAIL_MAST.get())) {
-            mast = null;
+        if (masts.removeIf(pos -> level.isLoaded(pos)
+                && !level.getBlockState(pos).is(SailworksBlocks.SAIL_MAST.get()))) {
             changed = true;
         }
         if (changed) {
@@ -426,18 +462,17 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         }
         frameValid = true;
         Vec3 origin = Vec3.atCenterOf(getFrameOrigin());
-        List<Vec3> offsets = new ArrayList<>(anchors.size() + 1);
+        // Masts first, because SailGeometry.fit reads the leading entries as
+        // the yard. They are also part of the outline: the cloth has to reach
+        // up to the spar even when every anchor sits below it.
+        List<Vec3> offsets = new ArrayList<>(masts.size() + anchors.size());
+        for (BlockPos mast : masts) {
+            offsets.add(Vec3.atCenterOf(mast).subtract(origin));
+        }
         for (BlockPos anchor : anchors) {
             offsets.add(Vec3.atCenterOf(anchor).subtract(origin));
         }
-        if (mast != null) {
-            // The mast is part of the outline, not just the origin: a sail
-            // hangs from the yard, so the cloth has to reach up to the mast
-            // even when every anchor is below it. Its offset is zero because
-            // the mast *is* the origin.
-            offsets.add(Vec3.ZERO);
-        }
-        cachedFrame = SailGeometry.fit(axis(), offsets);
+        cachedFrame = SailGeometry.fit(axis(), offsets, masts.size());
         return cachedFrame;
     }
 
@@ -453,8 +488,20 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         return frame == null ? SailGeometry.perpendicular(axis()) : frame.normal();
     }
 
+    /**
+     * The furling axis: the line through the two mast heads, or the controller's
+     * shaft when fewer than two are bound.
+     *
+     * <p>Deriving it from the masts rather than the shaft is what makes the rig
+     * intuitive: the yard is a thing the player built, and a sail hung under it
+     * should not tilt because someone rotated the controller.
+     */
     private Vec3 axis() {
-        return Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
+        Vec3 fallback = Vec3.atLowerCornerOf(getBlockState().getValue(SailControllerBlock.FACING).getNormal());
+        if (masts.size() < 2) {
+            return fallback;
+        }
+        return SailGeometry.yardAxis(Vec3.atCenterOf(masts.get(0)), Vec3.atCenterOf(masts.get(1)), fallback);
     }
 
     private static double distSqr(BlockPos a, BlockPos b) {
@@ -521,11 +568,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                 .style(anchorCount < SailGeometry.MIN_ANCHORS ? ChatFormatting.RED : ChatFormatting.GRAY)
                 .forGoggles(tooltip, 1);
 
-        // Which point the sail is measured from matters as soon as a sail has
-        // more than one possible yard, so the goggles say it outright.
+        // The yard is what decides the sail's plane, so the goggles report how
+        // many of its two ends are bound rather than just "yes/no".
         Lang.builder(Sailworks.MOD_ID)
-                .translate(mast != null ? "goggles.mast_bound" : "goggles.mast_none")
-                .style(ChatFormatting.GRAY)
+                .translate("goggles.masts", masts.size(), MAST_SLOTS)
+                .style(masts.size() >= MAST_SLOTS ? ChatFormatting.GRAY : ChatFormatting.RED)
                 .forGoggles(tooltip, 1);
 
         if (anchorCount < SailGeometry.MIN_ANCHORS) {

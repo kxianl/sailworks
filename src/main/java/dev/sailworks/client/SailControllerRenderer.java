@@ -34,7 +34,7 @@ import java.util.WeakHashMap;
  * testable outside a game.
  *
  * <p>Positions are block-relative: the block entity renderer's pose stack is
- * already at the controller's block corner, so the frame origin (the mast, or
+ * already at the controller's block corner, so the frame origin (a mast head, or
  * the controller itself when no mast is bound) is expressed as an offset from
  * that corner. Nothing here assumes the overworld, which is why the same code
  * draws a sail in a Sable sub-level.
@@ -99,6 +99,9 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         BlockPos origin = be.getBlockPos();
         AABB box = new AABB(origin);
         box = box.minmax(new AABB(be.getFrameOrigin()));
+        for (BlockPos mast : be.getMasts()) {
+            box = box.minmax(new AABB(mast));
+        }
         for (BlockPos anchor : be.getAnchors()) {
             box = box.minmax(new AABB(anchor));
         }
@@ -166,7 +169,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     /**
      * Block test used to route the cloth around solid blocks.
      *
-     * <p>The controller, the mast and the anchors are explicitly not solid:
+     * <p>The controller, the mast heads and the anchors are explicitly not solid:
      * they are the points the cloth is tied to, and treating them as obstacles
      * would peel the sail off its own attachments. Everything else in the
      * level is fair game, which is what lets a sail built through a railing or
@@ -176,14 +179,14 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         Level level = be.getLevel();
         Vec3 worldOrigin = Vec3.atCenterOf(be.getFrameOrigin());
         List<BlockPos> anchors = be.getAnchors();
+        List<BlockPos> masts = be.getMasts();
         BlockPos controller = be.getBlockPos();
-        BlockPos mast = be.getMast();
         if (level == null) {
             return SailMesh.OPEN_AIR;
         }
         return framePoint -> {
             BlockPos pos = BlockPos.containing(worldOrigin.add(framePoint));
-            if (pos.equals(controller) || pos.equals(mast) || anchors.contains(pos)) {
+            if (pos.equals(controller) || masts.contains(pos) || anchors.contains(pos)) {
                 return false;
             }
             if (!level.isLoaded(pos)) {
@@ -235,14 +238,15 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * The rolled-up sail: a thin prism lying along the yard.
      *
      * <p>The roll sits at {@code minB}, the same line the cloth furls towards,
-     * so a partly furled sail and a fully furled one agree about where the yard
-     * is.
+     * and spans only the yard — the segment between the two mast heads — so a
+     * furled sail wraps the spar the player actually built rather than
+     * stretching out to the widest anchor.
      */
     private static void drawRoll(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
                                  Vec3 origin, DyeColor dye, int light, int overlay) {
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
-        Vec3 base = origin.add(frame.point(frame.minA(), frame.minB(), 0.0));
-        Vec3 along = frame.axis().scale(frame.width());
+        Vec3 base = origin.add(frame.point(frame.yardMinA(), frame.minB(), 0.0));
+        Vec3 along = frame.axis().scale(frame.yardLength());
         Vec3 side = frame.down().scale(0.09);
         Vec3 up = frame.normal().scale(0.09);
         box(consumer, pose, base, along, side, up, frame.normal(), rgb, light, overlay);
@@ -251,8 +255,8 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     /** A visible rod along the yard so the sail reads as rigged even when furled. */
     private static void drawYard(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
                                  Vec3 origin, int light, int overlay) {
-        Vec3 base = origin.add(frame.point(frame.minA() - 0.2, frame.minB(), 0.0));
-        Vec3 along = frame.axis().scale(frame.width() + 0.4);
+        Vec3 base = origin.add(frame.point(frame.yardMinA() - 0.2, frame.minB(), 0.0));
+        Vec3 along = frame.axis().scale(frame.yardLength() + 0.4);
         Vec3 side = frame.down().scale(0.05);
         Vec3 up = frame.normal().scale(0.05);
         box(consumer, pose, base, along, side, up, frame.normal(), UNDYED, light, overlay);
