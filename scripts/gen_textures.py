@@ -9,6 +9,7 @@ Writes:
   src/main/resources/assets/sailworks/textures/block/sail_cloth.png
   src/main/resources/assets/sailworks/textures/block/sail_controller_side.png
   src/main/resources/assets/sailworks/textures/block/sail_controller_face.png
+  src/main/resources/assets/sailworks/textures/block/sail_controller_arrow.png
   src/main/resources/assets/sailworks/textures/block/sail_mast.png
   src/main/resources/assets/sailworks/textures/item/sail_link.png
 
@@ -143,6 +144,16 @@ def controller_face_pixel(x: int, y: int) -> tuple[int, int, int]:
     return plank_pixel(x, y)
 
 
+def marker_pixel(x: int, y: int) -> tuple[int, int, int]:
+    """Flat brass swatch for the facing arrows.
+
+    Every arrow vertex samples the centre of this tile (the arrow's shape is
+    geometry, not texture), so the only job here is to be one brass colour with
+    a little grain, matching the hub and bolts on the controller faces.
+    """
+    return clamp(BRASS, noise(x // 2, y // 2))
+
+
 def mast_pixel(x: int, y: int) -> tuple[int, int, int]:
     """Mast head seen from above: a plank cap with a brass sheave and a slot.
 
@@ -222,6 +233,9 @@ def main() -> None:
 
     write_png(ASSETS / "block/sail_controller_face.png",
               opaque(grid(16, controller_face_pixel)))
+
+    write_png(ASSETS / "block/sail_controller_arrow.png",
+              opaque(grid(16, marker_pixel)))
 
     write_png(ASSETS / "block/sail_mast.png",
               opaque(grid(16, mast_pixel)))

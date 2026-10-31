@@ -116,6 +116,7 @@ public final class GeometryCheck {
 
         checkMesh(horizontal);
         checkRouting(horizontal);
+        checkLargeSail();
         checkYard();
         checkRigging();
 
@@ -332,6 +333,75 @@ public final class GeometryCheck {
         // The slab crosses the bottom edge, so a mesh that pins the whole
         // outline leaves the cloth inside the block along that edge.
         check("routing: outline bows around a block", edgeRouted > 0, edgeRouted);
+    }
+
+    /**
+     * A sail far larger than the subdivision caps: the case where the grid has
+     * to get coarser, and where a fixed-size probe left a gap for a block.
+     *
+     * <p>Two failures are checked at once: the grid stays within the vertex
+     * budget and keeps a sane shape (subdivided in both directions), and
+     * neither the vertices nor the surface between them lands inside a
+     * one-block obstacle. The surface test is the important one — it samples
+     * every triangle, so a coarse cell cannot hide a block from a vertex-only
+     * test.
+     */
+    private static void checkLargeSail() {
+        List<Vec3> big = List.of(
+                new Vec3(-10, 0, 0), new Vec3(10, 0, 0),
+                new Vec3(-10, -14, 0), new Vec3(10, -14, 0));
+        SailFrame frame = SailGeometry.fit(new Vec3(1, 0, 0), big);
+        check("large sail: a frame exists", frame != null, null);
+        if (frame == null) {
+            return;
+        }
+        check("large sail: area", near(frame.area(), 280.0), frame.area());
+
+        // One block sitting inside the cloth, not on any grid line in
+        // particular: at this size the cell is coarser than a block, so this is
+        // exactly the case a fixed-size probe misses.
+        SailMesh.SolidQuery pebble = point -> point.z > -0.5 && point.z < 0.5
+                && point.x > 2.4 && point.x < 3.6
+                && point.y > -8.6 && point.y < -7.4;
+        Mesh mesh = SailMesh.build(frame, 1.0f, pebble);
+
+        check("large sail: within the vertex budget", mesh.vertices().size() <= SailMesh.MAX_VERTICES,
+                mesh.vertices().size());
+        check("large sail: the grid is still subdivided",
+                mesh.rings() >= 8 && mesh.spokes() >= 40, mesh.rings() + "x" + mesh.spokes());
+
+        int inside = 0;
+        for (Vertex vertex : mesh.vertices()) {
+            if (pebble.isSolid(frame.point(vertex.a(), vertex.b(), vertex.offset()))) {
+                inside++;
+            }
+        }
+        check("large sail: no vertex is inside the block", inside == 0, inside);
+
+        // The surface between the vertices: barycentric sampling of every
+        // triangle at its centre and its three edge midpoints, both faces.
+        // Vertices can all be in air while the plane between them cuts through
+        // a block, and at this cell size that gap is large.
+        double[][] barycentric = {
+                {1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0},
+                {0.5, 0.5, 0.0}, {0.0, 0.5, 0.5}, {0.5, 0.0, 0.5}};
+        int surfaceInside = 0;
+        for (Triangle triangle : mesh.triangles()) {
+            Vertex v0 = mesh.vertices().get(triangle.i0());
+            Vertex v1 = mesh.vertices().get(triangle.i1());
+            Vertex v2 = mesh.vertices().get(triangle.i2());
+            for (double[] w : barycentric) {
+                double a = w[0] * v0.a() + w[1] * v1.a() + w[2] * v2.a();
+                double b = w[0] * v0.b() + w[1] * v1.b() + w[2] * v2.b();
+                double offset = w[0] * v0.offset() + w[1] * v1.offset() + w[2] * v2.offset();
+                for (int side = -1; side <= 1; side += 2) {
+                    if (pebble.isSolid(frame.point(a, b, offset + side * SailMesh.HALF_THICKNESS))) {
+                        surfaceInside++;
+                    }
+                }
+            }
+        }
+        check("large sail: the surface between vertices is clear", surfaceInside == 0, surfaceInside);
     }
 
     /** Is this (a, b) point exactly one of the fitted hull's corners? */

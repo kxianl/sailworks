@@ -65,31 +65,40 @@ public final class SailMesh {
      */
     public static final double MAX_EDGE = 0.5;
 
-    /** Cap on radial subdivisions; bounds the vertex count on huge sails. */
-    public static final int MAX_RINGS = 16;
-
-    /** Cap on outline subdivisions, i.e. the number of spokes. */
-    public static final int MAX_SPOKES = 128;
+    /**
+     * Caps on the grid, per axis.
+     *
+     * <p>They no longer decide the cell size independently — a big sail simply
+     * gets a coarser, <em>uniform</em> cell — but they still bound the vertex
+     * count of a sail whose cell would otherwise be fine everywhere except one
+     * long edge.
+     */
+    public static final int MAX_RINGS = 24;
+    public static final int MAX_SPOKES = 160;
 
     /**
-     * Hard vertex budget; a ring is dropped until the mesh fits.
+     * Hard vertex budget.
      *
      * <p>The mesh is built once per unfurl step and cached, so the budget buys
      * geometry with render cost: every vertex is emitted twice (two layers) and
-     * again for the rim, every frame.
+     * again for the rim, every frame. When the budget is exceeded the cell size
+     * is grown evenly rather than dropping rings, because dropping rings alone
+     * left the tangentially dense and radially sparse grid that made the
+     * subdivision of a big sail unpredictable.
      */
-    public static final int MAX_VERTICES = 2000;
+    public static final int MAX_VERTICES = 2400;
 
     /**
-     * How far either side of a vertex, in the sheet plane, the clearance test
-     * also samples, blocks.
+     * Smallest clearance sample offset, blocks.
      *
-     * <p>Half of {@link #MAX_EDGE}, so the sample squares of neighbouring
-     * vertices overlap and between them cover the whole surface. Testing only
-     * the vertices themselves is what let a block sit between two of them and
-     * have the cloth pass through it.
+     * <p>Half of {@link #MAX_EDGE}, so on a normal sail the sample squares of
+     * neighbouring vertices overlap and between them cover the whole surface.
+     * A big sail gets a coarser cell (see the subdivision loop in {@link
+     * #build}), and the probe grows with it: a fixed probe would leave a gap
+     * between two far-apart vertices for a block to hide in — the very defect
+     * this test exists to prevent.
      */
-    private static final double PROBE = MAX_EDGE * 0.5;
+    private static final double MIN_PROBE = MAX_EDGE * 0.5;
 
     /**
      * Step used to find the free side before {@link #ROUTE_STEP} refines it.
@@ -135,8 +144,16 @@ public final class SailMesh {
      */
     private static final double ROUTE_MARGIN = 0.04;
 
-    /** How far a vertex may be pushed to get around a block, blocks. */
-    private static final double MAX_ROUTE = 2.5;
+    /**
+     * How far a vertex may be pushed to get around a block, blocks.
+     *
+     * <p>The search runs from both faces of the sheet, so this covers an
+     * obstacle just under four blocks thick along the normal. A player can
+     * build a sail through a hull wall, and a wall thicker than this is the one
+     * case where the cloth has nowhere to go; the search stops and leaves the
+     * vertex where it was rather than flinging the cloth across the world.
+     */
+    private static final double MAX_ROUTE = 4.0;
 
     /** Laplacian smoothing passes; 3 removes the cone artefact without over-flattening. */
     private static final int SMOOTH_PASSES = 3;
@@ -229,33 +246,63 @@ public final class SailMesh {
             return Mesh.EMPTY;
         }
 
-        Subdivided subdivided = subdivide(hull);
-        List<Point2> outline = subdivided.points();
-        boolean[] pinned = subdivided.pinned();
-        int spokes = outline.size();
-
-        double centreA = 0.0;
-        double centreB = 0.0;
-        for (Point2 point : outline) {
-            centreA += point.x();
-            centreB += point.y();
+        // One cell size for the whole grid. Growing it evenly is what keeps the
+        // subdivision of a large sail predictable: the old code capped the
+        // rings and then dropped more of them to fit the budget, so a sail just
+        // past the cap got long radial steps while its spokes stayed fine.
+        double perimeter = 0.0;
+        for (int i = 0; i < hull.size(); i++) {
+            Point2 from = hull.get(i);
+            Point2 to = hull.get((i + 1) % hull.size());
+            perimeter += Math.hypot(to.x() - from.x(), to.y() - from.y());
         }
-        centreA /= spokes;
-        centreB /= spokes;
+
+        double cell = Math.max(MAX_EDGE, perimeter / MAX_SPOKES);
+        Subdivided subdivided;
+        List<Point2> outline;
+        boolean[] pinned;
+        int spokes;
+        int rings;
+        double centreA;
+        double centreB;
+        double maxRadius;
+        for (int attempt = 0; ; attempt++) {
+            subdivided = subdivide(hull, cell);
+            outline = subdivided.points();
+            pinned = subdivided.pinned();
+            spokes = outline.size();
+
+            centreA = 0.0;
+            centreB = 0.0;
+            for (Point2 point : outline) {
+                centreA += point.x();
+                centreB += point.y();
+            }
+            centreA /= spokes;
+            centreB /= spokes;
+
+            maxRadius = 0.0;
+            for (Point2 point : outline) {
+                maxRadius = Math.max(maxRadius, Math.hypot(point.x() - centreA, point.y() - centreB));
+            }
+            if (maxRadius < 1.0e-6) {
+                return Mesh.EMPTY;
+            }
+
+            rings = Mth.clamp((int) Math.ceil(maxRadius / cell), 2, MAX_RINGS);
+            if ((rings + 1) * spokes <= MAX_VERTICES || attempt >= 64) {
+                break;
+            }
+            cell *= 1.1;
+        }
         Point2 centre = new Point2(centreA, centreB);
-
-        double maxRadius = 0.0;
-        for (Point2 point : outline) {
-            maxRadius = Math.max(maxRadius, Math.hypot(point.x() - centreA, point.y() - centreB));
-        }
-        if (maxRadius < 1.0e-6) {
-            return Mesh.EMPTY;
-        }
-
-        int rings = Mth.clamp((int) Math.ceil(maxRadius / MAX_EDGE), 2, MAX_RINGS);
-        while (rings > 2 && (rings + 1) * spokes > MAX_VERTICES) {
-            rings--;
-        }
+        // The grid never comes out exactly square — the last segment of an
+        // edge and the outer ring are shorter than `cell` — so the clearance
+        // probe follows the spacing that was actually used. With a fixed probe
+        // a block could still hide between two far-apart vertices on a big
+        // sail, which is exactly the case this pass exists to catch.
+        double probe = Math.max(MIN_PROBE,
+                0.5 * Math.max(Math.max(perimeter / spokes, maxRadius / rings), cell));
 
         int rows = rings + 1;
         double[] a = new double[rows * spokes];
@@ -292,11 +339,11 @@ public final class SailMesh {
         // the first routing pass: a snapshot taken afterwards already contains
         // the detour, which is exactly the part the dilation is meant to see.
         double[] bellyOnly = offset.clone();
-        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness);
+        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
         smooth(offset, spokes, rings);
         // The relaxation can drag a vertex back into the block it had just been
         // pushed out of, so routing runs once more, afterwards.
-        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness);
+        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
         // Finally a detour is spread out until it is a bow rather than a spike.
         // This runs after the last routing pass, so it may only *raise*
         // offsets: anything it raises was already in air.
@@ -341,25 +388,14 @@ public final class SailMesh {
     }
 
     /**
-     * Splits every hull edge so no segment exceeds {@link #MAX_EDGE}.
+     * Splits every hull edge so no segment exceeds {@code target}.
      *
-     * <p>Also enforces {@link #MAX_SPOKES} by lengthening the target edge for
-     * every edge, so a very large sail degrades to slightly coarser triangles
-     * instead of an unbounded vertex count.
+     * <p>The target is chosen once for the whole mesh by {@link #build}, so a
+     * very large sail degrades to slightly coarser segments everywhere rather
+     * than in one direction only.
      */
-    private static Subdivided subdivide(List<Point2> hull) {
+    private static Subdivided subdivide(List<Point2> hull, double target) {
         int n = hull.size();
-        double total = 0.0;
-        for (int i = 0; i < n; i++) {
-            Point2 from = hull.get(i);
-            Point2 to = hull.get((i + 1) % n);
-            total += Math.hypot(to.x() - from.x(), to.y() - from.y());
-        }
-        double target = MAX_EDGE;
-        if (total > 0.0 && total / target > MAX_SPOKES) {
-            target = total / MAX_SPOKES;
-        }
-
         List<Point2> points = new ArrayList<>();
         List<Boolean> pinned = new ArrayList<>();
         for (int i = 0; i < n; i++) {
@@ -393,7 +429,7 @@ public final class SailMesh {
      */
     private static void route(SailFrame frame, double[] a, double[] b, double[] offset,
                               int spokes, int rings, boolean[] pinned, SolidQuery solid,
-                              double thickness) {
+                              double thickness, double probe) {
         for (int r = 0; r <= rings; r++) {
             boolean outline = r == rings;
             for (int i = 0; i < spokes; i++) {
@@ -401,7 +437,7 @@ public final class SailMesh {
                     continue;
                 }
                 int k = r * spokes + i;
-                offset[k] = routeOne(frame, a[k], b[k], offset[k], solid, thickness);
+                offset[k] = routeOne(frame, a[k], b[k], offset[k], solid, thickness, probe);
             }
         }
     }
@@ -418,8 +454,8 @@ public final class SailMesh {
      * visible stair-steps.
      */
     private static double routeOne(SailFrame frame, double a, double b, double offset, SolidQuery solid,
-                                   double thickness) {
-        if (fits(frame, a, b, offset, solid, thickness)) {
+                                   double thickness, double probe) {
+        if (fits(frame, a, b, offset, solid, thickness, probe)) {
             return offset;
         }
         double preferred = offset >= 0.0 ? 1.0 : -1.0;
@@ -429,7 +465,7 @@ public final class SailMesh {
                 // the nearer face of an obstacle, the way a rope does.
                 double direction = (side == 0 ? 1.0 : -1.0) * preferred;
                 double coarse = direction * step;
-                if (!fits(frame, a, b, offset + coarse, solid, thickness)) {
+                if (!fits(frame, a, b, offset + coarse, solid, thickness, probe)) {
                     continue;
                 }
                 // Back off towards the block until it would be hit, so the
@@ -437,7 +473,7 @@ public final class SailMesh {
                 double refined = coarse;
                 for (double back = ROUTE_STEP; back < COARSE_STEP; back += ROUTE_STEP) {
                     double closer = coarse - Math.signum(coarse) * back;
-                    if (!fits(frame, a, b, offset + closer, solid, thickness)) {
+                    if (!fits(frame, a, b, offset + closer, solid, thickness, probe)) {
                         break;
                     }
                     refined = closer;
@@ -460,7 +496,7 @@ public final class SailMesh {
      * straight through it — which is precisely what a one-block edge did.
      */
     private static boolean fits(SailFrame frame, double a, double b, double offset, SolidQuery solid,
-                                double thickness) {
+                                double thickness, double probe) {
         // The whole 3x3 grid around the vertex, not just the vertex and the
         // two axes through it. An axis-only cross leaves its four diagonal
         // corners unsampled, and a block corner landing exactly there slipped
@@ -468,8 +504,8 @@ public final class SailMesh {
         // case, because the obstacle's face is what the edge runs along.
         for (int sa = -1; sa <= 1; sa++) {
             for (int sb = -1; sb <= 1; sb++) {
-                double pa = a + sa * PROBE;
-                double pb = b + sb * PROBE;
+                double pa = a + sa * probe;
+                double pb = b + sb * probe;
                 if (solid.isSolid(frame.point(pa, pb, offset + thickness))
                         || solid.isSolid(frame.point(pa, pb, offset - thickness))) {
                     return false;
