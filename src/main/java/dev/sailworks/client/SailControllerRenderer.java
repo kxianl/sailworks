@@ -181,14 +181,18 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     // ------------------------------------------------------------------
 
     /**
-     * Paints a brass arrow on every face the facing does not point straight
-     * out of. The arrow points the way the cloth bellies and the way the sail
-     * pushes — both are the controller's facing.
+     * Paints a brass arrow on the side faces, pointing the way the cloth
+     * bellies and the way the sail pushes — both are the controller's facing.
      *
-     * <p>The block's model already rotates with the facing, but a model cannot
-     * show a horizontal direction on a vertical face: the arrow has to lie in
-     * the plane of each face, and that plane differs per face. Drawing the
-     * decal here keeps one model and one texture for all six facings.
+     * <p>The two ends of the shaft axis carry the flanged socket texture: those
+     * faces are where power goes in, and one of them is the face the facing
+     * points out of, so it has no in-plane direction to draw at all. Every
+     * other face gets an arrow, projected into that face's own plane.
+     *
+     * <p>This cannot be a model texture: the arrow has to lie in each face's
+     * plane, and that plane differs per face — a texture would need a variant
+     * per facing. A decal drawn here keeps one model and one texture for all
+     * six facings.
      */
     private static void drawFacingArrows(VertexConsumer consumer, PoseStack.Pose pose,
                                          SailControllerBlockEntity be, int light, int overlay) {
@@ -203,8 +207,9 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             // The facing projected into this face's plane.
             Vec3 along = want.subtract(normal.scale(want.dot(normal)));
             if (along.lengthSqr() < 1.0e-9) {
-                // The facing points out of this face. There is no in-plane
-                // direction to draw, and the flange texture already marks it.
+                // The facing points straight out of this face: it is one of
+                // the two shaft ends, marked by the flanged socket, and has no
+                // in-plane direction an arrow could show.
                 continue;
             }
             along = along.normalize();

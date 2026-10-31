@@ -5,7 +5,7 @@
     "down": "sailworks:block/sail_controller_side",
     "up": "sailworks:block/sail_controller_side",
     "north": "sailworks:block/sail_controller_face",
-    "south": "sailworks:block/sail_controller_side",
+    "south": "sailworks:block/sail_controller_face",
     "east": "sailworks:block/sail_controller_side",
     "west": "sailworks:block/sail_controller_side"
   }

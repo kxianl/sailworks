@@ -123,8 +123,10 @@ def controller_side_pixel(x: int, y: int) -> tuple[int, int, int]:
 def controller_face_pixel(x: int, y: int) -> tuple[int, int, int]:
     """The shaft face: brass flange with a dark socket and four corner bolts.
 
-    This is the only face using it, so the one direction that matters — where
-    the kinetic input connects — is visible at a glance.
+    Used on both ends of the rotation axis, because the block accepts a shaft
+    on either end. It marks "power goes in here", not a front: which way the
+    sail bellies is shown by the arrows the block entity renderer draws on the
+    other faces.
     """
     dx = x - 7.5
     dy = y - 7.5
