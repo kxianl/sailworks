@@ -162,7 +162,9 @@ public final class GeometryCheck {
                 Math.abs(covered - frame.area()) < 1e-6 * Math.max(1.0, frame.area()),
                 covered + " vs " + frame.area());
         check("mesh: no degenerate triangle", smallest > 1e-9, smallest);
-        check("mesh: every edge is short", longestEdge <= SailMesh.MAX_EDGE * 1.5, longestEdge);
+        // The grid diagonal, not the grid side: a triangle's longest edge spans
+        // one radial step and one spoke step, so twice MAX_EDGE is the bound.
+        check("mesh: every edge is short", longestEdge <= SailMesh.MAX_EDGE * 2.0, longestEdge);
         check("mesh: outline is subdivided", mesh.spokes() >= 12, mesh.spokes());
         check("mesh: radius is subdivided", mesh.rings() >= 3, mesh.rings());
 
@@ -266,6 +268,63 @@ public final class GeometryCheck {
                 edgeRouted++;
             }
         }
+        // A small obstacle that fits *between* grid vertices: with one-block
+        // triangles it could be seen by neither neighbour and the cloth went
+        // straight through it. The probes have to catch it.
+        // (b runs from the yard towards the cloth, so the middle of this sail
+        // is at b = +1.5.)
+        SailMesh.SolidQuery pebble = point -> point.z > -0.3 && point.z < 0.3
+                && point.x > 0.15 && point.x < 0.35
+                && point.y > 1.65 && point.y < 1.85;
+        Mesh pebbled = SailMesh.build(frame, 1.0f, pebble);
+        int pebbleNear = 0;
+        int pebbleInside = 0;
+        for (Vertex vertex : pebbled.vertices()) {
+            if (pebble.isSolid(frame.point(vertex.a(), vertex.b(), vertex.offset()))) {
+                pebbleInside++;
+            }
+            if (Math.abs(vertex.a() - 0.25) < SailMesh.MAX_EDGE
+                    && Math.abs(vertex.b() - 1.75) < SailMesh.MAX_EDGE
+                    && Math.abs(vertex.offset()) > 1e-9) {
+                pebbleNear++;
+            }
+        }
+        check("routing: a block between two vertices is seen", pebbleNear > 0, pebbleNear);
+        check("routing: the cloth is out of a block between vertices", pebbleInside == 0, pebbleInside);
+
+        // The outline is a curve, not a row of spikes: neighbouring outline
+        // vertices may not differ by more than a fraction of a block. Anchor
+        // corners are exempt — they are pinned at zero by definition, so a
+        // block ending right beside one always leaves a step there.
+        double spike = 0.0;
+        for (int i = 0; i < routed.spokes(); i++) {
+            Vertex here = routed.vertices().get(outlineStart + i);
+            Vertex next = routed.vertices().get(outlineStart + (i + 1) % routed.spokes());
+            if (isHullCorner(frame, here.a(), here.b()) || isHullCorner(frame, next.a(), next.b())) {
+                continue;
+            }
+            spike = Math.max(spike, Math.abs(next.offset() - here.offset()));
+        }
+        check("routing: the routed edge bows instead of spiking", spike < 0.3, spike);
+
+        // The same rule in the interior, across the whole grid: a vertex pushed
+        // clear of the slab must not leave a step beside its neighbours in the
+        // middle of the cloth either, where it is just as visible.
+        double interiorSpike = 0.0;
+        int spokes = routed.spokes();
+        int rings = routed.rings();
+        for (int r = 0; r <= rings; r++) {
+            for (int i = 0; i < spokes; i++) {
+                Vertex here = routed.vertices().get(r * spokes + i);
+                Vertex next = routed.vertices().get(r * spokes + (i + 1) % spokes);
+                if (isHullCorner(frame, here.a(), here.b()) || isHullCorner(frame, next.a(), next.b())) {
+                    continue;
+                }
+                interiorSpike = Math.max(interiorSpike, Math.abs(next.offset() - here.offset()));
+            }
+        }
+        check("routing: the routed sheet bows instead of spiking", interiorSpike < 0.3, interiorSpike);
+
         check("routing: outline stays on the anchor hull", outlineOnHull, null);
         check("routing: every anchor corner is present", cornersPinned == frame.hull().size(),
                 cornersPinned);

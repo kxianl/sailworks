@@ -272,19 +272,38 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         List<Vertex> vertices = mesh.vertices();
         int spokes = mesh.spokes();
         int start = mesh.rings() * spokes;
+        // The strip is textured along the outline (u = distance travelled) and
+        // across the thickness (v), not from the (a, b) of its endpoints: those
+        // are identical on both layers, which collapsed the quad to a single
+        // texel and smeared one column of cloth along the whole edge. Seen from
+        // above, that edge is the part of the sail you look at.
+        double arc = 0.0;
         for (int i = 0; i < spokes; i++) {
             Vertex from = vertices.get(start + i);
             Vertex to = vertices.get(start + (i + 1) % spokes);
-            Vec3 edge = position(frame, origin, to, 0.0).subtract(position(frame, origin, from, 0.0));
-            if (edge.lengthSqr() < 1.0e-12) {
+            Vec3 fromCentre = position(frame, origin, from, 0.0);
+            Vec3 toCentre = position(frame, origin, to, 0.0);
+            Vec3 edge = toCentre.subtract(fromCentre);
+            double length = edge.length();
+            if (length < 1.0e-6) {
                 continue;
             }
             // Outward in the plane: the edge crossed with the sheet normal.
             Vec3 normal = edge.cross(frame.normal()).normalize();
-            vertex(consumer, pose, frame, origin, from, thickness, normal, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, to, thickness, normal, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, to, -thickness, normal, rgb, light, overlay);
-            vertex(consumer, pose, frame, origin, from, -thickness, normal, rgb, light, overlay);
+            float u0 = (float) (arc / TEXTURE_BLOCKS);
+            float u1 = (float) ((arc + length) / TEXTURE_BLOCKS);
+            arc += length;
+            // Across the thickness: the whole edge is 2 * thickness wide, and
+            // that is how much of the canvas it should show, no more.
+            float vBack = (float) (2.0 * thickness / TEXTURE_BLOCKS);
+            vertex(consumer, pose, fromCentre.add(frame.normal().scale(thickness)), normal,
+                    rgb, light, overlay, new float[]{u0, 0.0f});
+            vertex(consumer, pose, toCentre.add(frame.normal().scale(thickness)), normal,
+                    rgb, light, overlay, new float[]{u1, 0.0f});
+            vertex(consumer, pose, toCentre.subtract(frame.normal().scale(thickness)), normal,
+                    rgb, light, overlay, new float[]{u1, vBack});
+            vertex(consumer, pose, fromCentre.subtract(frame.normal().scale(thickness)), normal,
+                    rgb, light, overlay, new float[]{u0, vBack});
         }
     }
 

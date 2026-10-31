@@ -41,7 +41,10 @@ import java.util.List;
  *   <li>relaxation: a few Laplacian passes, which is the discrete version of
  *       minimising the cloth's bending energy (a catenary-like sag rather than
  *       a cone), followed by one more routing pass so the relaxation cannot
- *       push the cloth back into a block.</li>
+ *       push the cloth back into a block;</li>
+ *   <li>dilation: the difference the routing made is spread over its
+ *       neighbourhood, so a vertex pushed clear of a block pulls the cloth
+ *       into a bow instead of leaving a spike beside it.</li>
  * </ol>
  *
  * <p>Nothing here is specific to rendering, Sable or Create: the class takes a
@@ -50,17 +53,52 @@ import java.util.List;
  */
 public final class SailMesh {
 
-    /** Longest triangle edge, blocks. Small enough that a hole cannot be large. */
-    public static final double MAX_EDGE = 1.0;
+    /**
+     * Longest triangle edge, blocks.
+     *
+     * <p>Half a block, not a whole one. The routing can only see the blocks it
+     * samples, so a one-block edge could straddle a one-block obstacle and miss
+     * it at both ends — the cloth then cut straight through the block even
+     * though every vertex it had was in air. Half a block, plus the probes at
+     * {@link #PROBE} either side of each vertex, leaves no gap a block can hide
+     * in.
+     */
+    public static final double MAX_EDGE = 0.5;
 
     /** Cap on radial subdivisions; bounds the vertex count on huge sails. */
-    public static final int MAX_RINGS = 10;
+    public static final int MAX_RINGS = 16;
 
     /** Cap on outline subdivisions, i.e. the number of spokes. */
-    public static final int MAX_SPOKES = 72;
+    public static final int MAX_SPOKES = 128;
 
-    /** Hard vertex budget; a ring is dropped until the mesh fits. */
-    public static final int MAX_VERTICES = 900;
+    /**
+     * Hard vertex budget; a ring is dropped until the mesh fits.
+     *
+     * <p>The mesh is built once per unfurl step and cached, so the budget buys
+     * geometry with render cost: every vertex is emitted twice (two layers) and
+     * again for the rim, every frame.
+     */
+    public static final int MAX_VERTICES = 2000;
+
+    /**
+     * How far either side of a vertex, in the sheet plane, the clearance test
+     * also samples, blocks.
+     *
+     * <p>Half of {@link #MAX_EDGE}, so the sample squares of neighbouring
+     * vertices overlap and between them cover the whole surface. Testing only
+     * the vertices themselves is what let a block sit between two of them and
+     * have the cloth pass through it.
+     */
+    private static final double PROBE = MAX_EDGE * 0.5;
+
+    /**
+     * Step used to find the free side before {@link #ROUTE_STEP} refines it.
+     *
+     * <p>A blocked vertex can be 2.5 blocks from air; searching that at 0.05
+     * costs fifty samples per side per probe. The coarse pass finds the region,
+     * the fine pass places the vertex smoothly inside it.
+     */
+    private static final double COARSE_STEP = 0.25;
 
     /**
      * Half the sheet's thickness, blocks.
@@ -102,6 +140,17 @@ public final class SailMesh {
 
     /** Laplacian smoothing passes; 3 removes the cone artefact without over-flattening. */
     private static final int SMOOTH_PASSES = 3;
+
+    /**
+     * Passes used to spread a routing detour into a bow; see {@link #dilate}.
+     *
+     * <p>Each pass moves only about a quarter of a neighbour's value, so a bow
+     * spanning the four or so blocks the eye reads as a curve takes around a
+     * dozen passes. The pass is a cheap in-place sweep over the grid — a few
+     * tens of thousands of arithmetic operations per rebuild — so this is far
+     * below the cost of the block lookups the routing itself does.
+     */
+    private static final int DILATE_PASSES = 16;
 
     /**
      * "Is this point inside something solid?"
@@ -236,11 +285,22 @@ public final class SailMesh {
             }
         }
 
+        // The belly the cloth would have with nothing in the way. Everything
+        // the routing and the relaxation add is measured against this, so the
+        // final dilation spreads only that difference and cannot inflate the
+        // belly itself — see {@link #dilate}. It has to be taken here, before
+        // the first routing pass: a snapshot taken afterwards already contains
+        // the detour, which is exactly the part the dilation is meant to see.
+        double[] bellyOnly = offset.clone();
         route(frame, a, b, offset, spokes, rings, pinned, solid, thickness);
         smooth(offset, spokes, rings);
         // The relaxation can drag a vertex back into the block it had just been
         // pushed out of, so routing runs once more, afterwards.
         route(frame, a, b, offset, spokes, rings, pinned, solid, thickness);
+        // Finally a detour is spread out until it is a bow rather than a spike.
+        // This runs after the last routing pass, so it may only *raise*
+        // offsets: anything it raises was already in air.
+        dilate(offset, bellyOnly, spokes, rings, pinned);
 
         List<Vertex> vertices = new ArrayList<>(rows * spokes);
         for (int k = 0; k < rows * spokes; k++) {
@@ -363,14 +423,26 @@ public final class SailMesh {
             return offset;
         }
         double preferred = offset >= 0.0 ? 1.0 : -1.0;
-        for (double step = ROUTE_STEP; step <= MAX_ROUTE; step += ROUTE_STEP) {
-            double near = offset + preferred * step;
-            if (fits(frame, a, b, near, solid, thickness)) {
-                return near + preferred * ROUTE_MARGIN;
-            }
-            double far = offset - preferred * step;
-            if (fits(frame, a, b, far, solid, thickness)) {
-                return far - preferred * ROUTE_MARGIN;
+        for (double step = COARSE_STEP; step <= MAX_ROUTE + 1.0e-9; step += COARSE_STEP) {
+            for (int side = 0; side < 2; side++) {
+                // The billow side first, then the other one: cloth goes over
+                // the nearer face of an obstacle, the way a rope does.
+                double direction = (side == 0 ? 1.0 : -1.0) * preferred;
+                double coarse = direction * step;
+                if (!fits(frame, a, b, offset + coarse, solid, thickness)) {
+                    continue;
+                }
+                // Back off towards the block until it would be hit, so the
+                // vertex lands just clear of it instead of a quarter block away.
+                double refined = coarse;
+                for (double back = ROUTE_STEP; back < COARSE_STEP; back += ROUTE_STEP) {
+                    double closer = coarse - Math.signum(coarse) * back;
+                    if (!fits(frame, a, b, offset + closer, solid, thickness)) {
+                        break;
+                    }
+                    refined = closer;
+                }
+                return offset + refined + direction * ROUTE_MARGIN;
             }
         }
         // Enclosed on both sides: leave the vertex where the cloth put it. The
@@ -379,13 +451,32 @@ public final class SailMesh {
     }
 
     /**
-     * True when neither face of the sheet, at this centre-line offset, is
-     * inside a block.
+     * True when the sheet is in air everywhere it would occupy at this
+     * centre-line offset: both faces at the vertex, and at the probes around it.
+     *
+     * <p>Testing the probes as well as the vertex is what makes the result a
+     * surface test rather than a point test. Without them a block could sit
+     * exactly between two vertices, be seen by neither, and have the cloth cut
+     * straight through it — which is precisely what a one-block edge did.
      */
     private static boolean fits(SailFrame frame, double a, double b, double offset, SolidQuery solid,
                                 double thickness) {
-        return !solid.isSolid(frame.point(a, b, offset + thickness))
-                && !solid.isSolid(frame.point(a, b, offset - thickness));
+        // The whole 3x3 grid around the vertex, not just the vertex and the
+        // two axes through it. An axis-only cross leaves its four diagonal
+        // corners unsampled, and a block corner landing exactly there slipped
+        // between the probes — which on the edge of the cloth is the common
+        // case, because the obstacle's face is what the edge runs along.
+        for (int sa = -1; sa <= 1; sa++) {
+            for (int sb = -1; sb <= 1; sb++) {
+                double pa = a + sa * PROBE;
+                double pb = b + sb * PROBE;
+                if (solid.isSolid(frame.point(pa, pb, offset + thickness))
+                        || solid.isSolid(frame.point(pa, pb, offset - thickness))) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 
     /**
@@ -394,7 +485,9 @@ public final class SailMesh {
      * <p>This is the cheap discrete stand-in for minimising the cloth's energy:
      * every vertex moves towards the average of its four grid neighbours, which
      * turns the conical profile of step 3 into a rounded, catenary-like belly.
-     * The outline ring is skipped so the cloth stays tied to the anchors.
+     * The outline ring is skipped so the cloth stays tied to the anchors; its
+     * own curvature is dealt with by {@link #dilate}, after the last routing
+     * pass.
      */
     private static void smooth(double[] offset, int spokes, int rings) {
         double[] next = offset.clone();
@@ -421,6 +514,85 @@ public final class SailMesh {
             for (int i = 0; i < spokes; i++) {
                 offset[i] = centre;
             }
+        }
+    }
+
+    /**
+     * Spreads a routing detour into a bow, over the whole sheet.
+     *
+     * <p>Routing is a per-vertex decision: a vertex that happens to land in a
+     * beam is pushed out, while its neighbours stay where the belly put them.
+     * The triangles between them still cut the beam, and the cloth reads as a
+     * row of spikes. This pass spreads the detour over {@link #DILATE_PASSES}
+     * passes until it is a curve — on the edge, where the eye notices the
+     * silhouette, and in the interior, where a spike is just as visible.
+     *
+     * <p>The pass runs on the <em>difference</em> from {@code belly}, the
+     * relaxed belly snapshot taken before the last routing pass, and adds it
+     * back afterwards. Dilating the raw offset would instead inflate the belly
+     * itself: its concave centre sits below its neighbours, so a raise-only
+     * average grows it every pass and the outline creeps away from the anchors.
+     * On the difference, untouched belly is exactly zero and cannot grow.
+     *
+     * <p>It only ever raises an offset ({@code max} of the old value and the
+     * local average), which is what makes it safe to run *after* the last
+     * routing pass: raising a vertex that is already in air along the normal
+     * cannot put cloth back inside a block. A plain averaging pass would lower
+     * the routed vertices instead and undo the routing.
+     *
+     * <p>Anchor corners are neither raised nor moved: they are where the sail
+     * is tied.
+     */
+    private static void dilate(double[] offset, double[] belly, int spokes, int rings, boolean[] pinned) {
+        int count = offset.length;
+        double[] detour = new double[count];
+        for (int k = 0; k < count; k++) {
+            detour[k] = Math.max(0.0, offset[k] - belly[k]);
+        }
+        for (int pass = 0; pass < DILATE_PASSES; pass++) {
+            for (int r = 0; r <= rings; r++) {
+                boolean outline = r == rings;
+                for (int i = 0; i < spokes; i++) {
+                    if (outline && pinned[i]) {
+                        continue;
+                    }
+                    int k = r * spokes + i;
+                    int left = r * spokes + (i + spokes - 1) % spokes;
+                    int right = r * spokes + (i + 1) % spokes;
+                    // The outline spreads along the ring only. It has no
+                    // neighbour beyond the edge, and the one *inside* it belongs
+                    // to the belly: letting its detour in raised the edge off
+                    // the anchors, which broke the outline checks outright.
+                    double average;
+                    if (outline) {
+                        average = (2.0 * detour[k] + detour[left] + detour[right]) / 4.0;
+                    } else {
+                        int inward = r == 0 ? k : (r - 1) * spokes + i;
+                        int outward = (r + 1) * spokes + i;
+                        // Weights sum to ten and are divided by ten: any divisor
+                        // smaller than the weight sum turns this raise-only pass
+                        // into an amplifier, and the detour grows by that factor
+                        // every pass until the cloth is metres off the frame.
+                        average = (4.0 * detour[k] + 2.0 * (detour[left] + detour[right])
+                                + detour[inward] + detour[outward]) / 10.0;
+                    }
+                    detour[k] = Math.max(detour[k], average);
+                }
+            }
+            // Ring 0 is one point repeated; the copies must stay equal, or the
+            // fan tears where it meets ring 1. Re-centring happens once per
+            // pass, after the ring has been raised.
+            double centre = 0.0;
+            for (int i = 0; i < spokes; i++) {
+                centre += detour[spokes + i];
+            }
+            centre /= spokes;
+            for (int i = 0; i < spokes; i++) {
+                detour[i] = centre;
+            }
+        }
+        for (int k = 0; k < count; k++) {
+            offset[k] = belly[k] + detour[k];
         }
     }
 
