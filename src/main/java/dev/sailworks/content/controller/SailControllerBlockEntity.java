@@ -161,6 +161,18 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         super(type, pos, state);
     }
 
+    /**
+     * True when this is the decorative controller, which has no kinetic input
+     * and applies no force.
+     *
+     * <p>Decided from the block state rather than stored in NBT: the variant is
+     * a property of the block, so a save, a schematic or a client packet cannot
+     * make a powered controller quietly stop pushing (or the reverse).
+     */
+    public boolean isDecorative() {
+        return getBlockState().is(SailworksBlocks.SAIL_CONTROLLER_DECOR.get());
+    }
+
     @Override
     public void tick() {
         super.tick();
@@ -177,6 +189,12 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (--anchorCheckCountdown <= 0) {
             anchorCheckCountdown = 20;
             revalidateAnchors();
+        }
+
+        // The decorative variant has no shaft, so there is nothing to read and
+        // nothing to furling. Its sheet is pinned at full spread by getUnfurl.
+        if (isDecorative()) {
+            return;
         }
 
         float rpm = getSpeed();
@@ -464,6 +482,12 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      */
     @Override
     public float calculateStressApplied() {
+        // A decorative controller never joins a kinetic network, but report 0
+        // explicitly so no code path can make scenery cost stress.
+        if (isDecorative()) {
+            lastStressApplied = 0.0f;
+            return 0.0f;
+        }
         double area = getSailArea();
         lastStressApplied = (float) (SailworksConfig.STRESS_IMPACT_PER_BLOCK_AREA.get() * Math.max(1.0, area));
         return lastStressApplied;
@@ -543,9 +567,15 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         return dx * dx + dy * dy + dz * dz;
     }
 
-    /** 0 = furled, 1 = fully spread. */
+    /**
+     * 0 = furled, 1 = fully spread.
+     *
+     * <p>The decorative variant is always fully spread: it has no kinetic input,
+     * so there is no way to furl it, and a decoration that sits rolled up would
+     * be a worse default than a sheet on display.
+     */
     public float getUnfurl() {
-        return unfurl;
+        return isDecorative() ? 1.0f : unfurl;
     }
 
     /** Cloth colour, or {@code null} for undyed canvas. */
@@ -632,8 +662,17 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      */
     @Override
     public boolean addToGoggleTooltip(List<Component> tooltip, boolean isPlayerSneaking) {
-        // Kinetic speed and stress lines first, the same as any Create machine.
-        super.addToGoggleTooltip(tooltip, isPlayerSneaking);
+        if (isDecorative()) {
+            // No speed line: there is no kinetic network behind this block, and
+            // "0 RPM" reads like a stalled machine rather than like scenery.
+            Lang.builder(Sailworks.MOD_ID)
+                    .translate("goggles.decorative")
+                    .style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip);
+        } else {
+            // Kinetic speed and stress lines first, the same as any Create machine.
+            super.addToGoggleTooltip(tooltip, isPlayerSneaking);
+        }
 
         Lang.builder(Sailworks.MOD_ID)
                 .translate("goggles.sail")
@@ -641,7 +680,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                 .forGoggles(tooltip);
 
         Lang.builder(Sailworks.MOD_ID)
-                .translate("goggles.unfurl", Math.round(unfurl * 100.0f) + "%")
+                .translate("goggles.unfurl", Math.round(getUnfurl() * 100.0f) + "%")
                 .forGoggles(tooltip, 1);
 
         int anchorCount = anchors.size();
@@ -696,7 +735,10 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
     /** Interpolated client value, safe to call from the render thread. */
     public float getClientUnfurl(float partialTick) {
-        return clientUnfurl.getValue(partialTick);
+        // Decorative: always spread, and no interpolation to set up (the value
+        // starts at 0 and would otherwise leave the sheet rolled up for a
+        // second after the client loads the block).
+        return isDecorative() ? 1.0f : clientUnfurl.getValue(partialTick);
     }
 
     /**
@@ -720,6 +762,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     @Override
     public void sable$physicsTick(ServerSubLevel subLevel, RigidBodyHandle body, double dt) {
         if (level == null || level.isClientSide) {
+            return;
+        }
+        // Scenery must not move the ship. Skipping the whole callback (rather
+        // than only the thrust call) also keeps the probe log quiet for it.
+        if (isDecorative()) {
             return;
         }
         try {
@@ -779,6 +826,12 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (pendingProbeImpulse == 0.0) {
             return;
         }
+        if (isDecorative()) {
+            // The block refuses to queue a probe (see SailDecorControllerBlock),
+            // but a save written by another variant still must not move scenery.
+            pendingProbeImpulse = 0.0;
+            return;
+        }
         Vector3d impulse = normalVector().mul(pendingProbeImpulse);
         pendingProbeImpulse = 0.0;
         if (!isFinite(impulse)) {
@@ -809,6 +862,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      */
     @Nullable
     private String applySailThrust(ServerSubLevel subLevel, RigidBodyHandle body, double dt) {
+        if (isDecorative()) {
+            return "decorative";
+        }
         if (!SailworksConfig.ENABLE_THRUST.get()) {
             return "thrust-disabled";
         }

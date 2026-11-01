@@ -1,6 +1,7 @@
 {
   "itemGroup.sailworks": "Sailworks",
   "block.sailworks.sail_controller": "Sail Controller",
+  "block.sailworks.sail_controller_decor": "Decorative Sail Controller",
   "block.sailworks.sail_mast": "Sail Mast Head",
   "block.sailworks.sail_anchor": "Sail Anchor",
   "item.sailworks.sail_link": "Sail Link",
@@ -17,6 +18,7 @@
   "sailworks.message.status": "Sail: %s anchors, %s blocks²",
   "sailworks.message.unbound": "Sail bindings cleared",
   "sailworks.goggles.sail": "Sail",
+  "sailworks.goggles.decorative": "Decorative: no kinetic input, no thrust",
   "sailworks.goggles.unfurl": "Unfurl: %s",
   "sailworks.goggles.anchors": "Anchors: %s",
   "sailworks.goggles.area": "Sail area: %s blocks²",

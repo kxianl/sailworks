@@ -19,6 +19,9 @@ public final class SailworksItems {
     public static final DeferredItem<BlockItem> SAIL_CONTROLLER =
             ITEMS.registerSimpleBlockItem(SailworksBlocks.SAIL_CONTROLLER);
 
+    public static final DeferredItem<BlockItem> SAIL_CONTROLLER_DECOR =
+            ITEMS.registerSimpleBlockItem(SailworksBlocks.SAIL_CONTROLLER_DECOR);
+
     public static final DeferredItem<BlockItem> SAIL_MAST =
             ITEMS.registerSimpleBlockItem(SailworksBlocks.SAIL_MAST);
 

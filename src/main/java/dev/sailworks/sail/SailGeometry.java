@@ -5,7 +5,9 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Fits a sail frame and its cloth outline to a controller and its anchors.
@@ -30,6 +32,9 @@ import java.util.List;
  *       way) is the sail normal, i.e. the thrust axis;</li>
  *   <li>the cloth outline is the convex hull of the anchors and mast heads
  *       projected onto that plane, in (a, b) coordinates along u and d;</li>
+ *   <li>each hull corner also keeps its distance <em>from</em> the plane,
+ *       because a real anchor is never exactly coplanar with the others: the
+ *       cloth has to reach that block, not the point it projects to;</li>
  *   <li>{@code area} is the hull's area, which is the area that pays stress
  *       and scales thrust.</li>
  * </ul>
@@ -80,8 +85,19 @@ public final class SailGeometry {
      */
     private static final double AREA_PER_BELLY = 2.7239;
 
-    /** Hard cap on the belly in blocks, so a huge sail does not billow absurdly. */
-    private static final double MAX_BULGE = 1.5;
+    /**
+     * Hard cap on the belly as a fraction of the sheet's smaller extent.
+     *
+     * <p>1.0 means the dome may be as deep as the sheet is wide. Anything below
+     * that made the top of the cloth slider inert: a 10x10 sail at 200% cloth
+     * asks for a belly of about six blocks, and the old fixed cap of 1.5 blocks
+     * flattened every setting above roughly 110% onto the same shape.
+     *
+     * <p>The fraction is a game-feel number, not a physical one. It is scale
+     * free on purpose, so the slider spans the same visual range on a dinghy
+     * sail and on a ship-of-the-line sail.
+     */
+    private static final double MAX_BULGE_FRACTION = 1.0;
 
     /**
      * Fits the frame of one sail.
@@ -207,6 +223,29 @@ public final class SailGeometry {
             return null;
         }
 
+        // The projection above dropped every anchor's component along the
+        // normal, which is precisely the gap between a cloth corner and the
+        // block it is tied to. An anchor far above or below the plane of the
+        // others projected to a corner that floats in front of it — the cloth
+        // reached the right (a, b) but the wrong depth. Carry that component
+        // per hull corner so the mesh can pull each corner onto its block.
+        //
+        // Two anchors cannot project to the same (a, b) unless they are stacked
+        // along the normal. The cloth can only be at one depth there, so the
+        // larger displacement wins: it is the block the player can see the
+        // cloth missing.
+        Map<Point2, Double> normalOffset = new HashMap<>();
+        for (Vec3 offset : offsets) {
+            Point2 projectedPoint = new Point2(offset.dot(u), offset.dot(down));
+            double along = offset.dot(normal);
+            normalOffset.merge(projectedPoint, along,
+                    (first, second) -> Math.abs(second) > Math.abs(first) ? second : first);
+        }
+        List<Double> hullOffsets = new ArrayList<>(hull.size());
+        for (Point2 point : hull) {
+            hullOffsets.add(normalOffset.getOrDefault(point, 0.0));
+        }
+
         double minA = Double.MAX_VALUE;
         double maxA = -Double.MAX_VALUE;
         double minB = Double.MAX_VALUE;
@@ -227,10 +266,12 @@ public final class SailGeometry {
         // quantification of "how much cloth does this sail have": doubling the
         // cloth fraction quadruples the belly.
         double extra = Math.max(0.0, Math.min(MAX_CLOTH, options.cloth()) - 1.0) * area;
-        double bulge = Math.min(MAX_BULGE, Math.sqrt(extra / AREA_PER_BELLY));
-        // A belly deeper than half the sheet's smaller extent would fold the
-        // cloth through itself at the centre.
-        bulge = Math.min(bulge, 0.5 * Math.min(width, height));
+        double bulge = Math.sqrt(extra / AREA_PER_BELLY);
+        // The only cap left is the sheet's own size: a bag deeper than the
+        // cloth is wide stops reading as cloth and starts reading as a balloon,
+        // and one depth in blocks cannot serve both a 3-block and a 30-block
+        // sail. See MAX_BULGE_FRACTION for why the old fixed cap was removed.
+        bulge = Math.min(bulge, MAX_BULGE_FRACTION * Math.min(width, height));
 
         // The yard is the span between the mast heads, not the hull width: the
         // spar is something the player placed, and a cloth that overhangs it
@@ -247,7 +288,7 @@ public final class SailGeometry {
             }
         }
 
-        return new SailFrame(u, down, normal, List.copyOf(hull),
+        return new SailFrame(u, down, normal, List.copyOf(hull), List.copyOf(hullOffsets),
                 minA, maxA, minB, maxB, yardMinA, yardMaxA, area, bulge);
     }
 
@@ -291,12 +332,17 @@ public final class SailGeometry {
      * head, or the controller when no yard is bound).
      *
      * <p>{@code hull} is counter-clockwise in the (a, b) plane and has no
-     * repeated closing point. {@code minA}/{@code maxA} bound the cloth;
-     * {@code yardMinA}/{@code yardMaxA} bound the spar, which is the segment
-     * between the mast heads and may be shorter than the cloth.
+     * repeated closing point. {@code hullOffsets} is parallel to it: the
+     * normal component of the anchor that produced each corner, in blocks, so
+     * {@code point(hull[i].x, hull[i].y, hullOffsets[i])} is the anchor's
+     * centre itself. It is zero for a rig whose anchors all lie in one plane.
+     * {@code minA}/{@code maxA} bound the cloth; {@code yardMinA}/{@code
+     * yardMaxA} bound the spar, which is the segment between the mast heads and
+     * may be shorter than the cloth.
      */
     public record SailFrame(Vec3 axis, Vec3 down, Vec3 normal,
-                            List<Point2> hull, double minA, double maxA,
+                            List<Point2> hull, List<Double> hullOffsets,
+                            double minA, double maxA,
                             double minB, double maxB, double yardMinA, double yardMaxA,
                             double area, double bulge) {
 

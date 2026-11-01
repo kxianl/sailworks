@@ -30,7 +30,9 @@ import java.util.List;
  * <p>Build order, which is also the physical story of the cloth:
  * <ol>
  *   <li>outline: the convex hull of the anchors, every edge split into
- *       segments no longer than {@link #MAX_EDGE};</li>
+ *       segments no longer than {@link #MAX_EDGE}, carrying each corner's
+ *       distance from the sail plane so the corner can reach its block even
+ *       when the anchors are not coplanar;</li>
  *   <li>rings: straight lines from the sheet centre to each outline point,
  *       spaced no further than {@link #MAX_EDGE} apart radially;</li>
  *   <li>billow: a membrane profile that is zero on the outline and largest at
@@ -68,13 +70,18 @@ public final class SailMesh {
     /**
      * Caps on the grid, per axis.
      *
-     * <p>They no longer decide the cell size independently — a big sail simply
-     * gets a coarser, <em>uniform</em> cell — but they still bound the vertex
-     * count of a sail whose cell would otherwise be fine everywhere except one
-     * long edge.
+     * <p>They are hard limits on the final grid. Exceeding one of them makes
+     * the subdivision loop grow the cell, so the mesh coarsens uniformly
+     * instead of silently clamping the ring count: a clamped ring count is how
+     * a 30-block sail used to end up with long radial steps while its spokes
+     * stayed fine, which is what "the vertices are skipped" looked like.
+     *
+     * <p>Sized for a 16x16 sail at the half-block cell (about 5,700 vertices)
+     * and raised from the old 2,400-vertex budget, which started coarsening at
+     * roughly 13 blocks across.
      */
-    public static final int MAX_RINGS = 24;
-    public static final int MAX_SPOKES = 160;
+    public static final int MAX_RINGS = 48;
+    public static final int MAX_SPOKES = 256;
 
     /**
      * Hard vertex budget.
@@ -85,8 +92,13 @@ public final class SailMesh {
      * is grown evenly rather than dropping rings, because dropping rings alone
      * left the tangentially dense and radially sparse grid that made the
      * subdivision of a big sail unpredictable.
+     *
+     * <p>6,000 vertices is a 16x16 sail at the full half-block resolution; a
+     * larger sail still gets a uniform (coarser) cell. This is a render-cost
+     * limit, not a geometry limit, and is the number to raise if bigger sails
+     * are wanted at full detail.
      */
-    public static final int MAX_VERTICES = 2400;
+    public static final int MAX_VERTICES = 6000;
 
     /**
      * Smallest clearance sample offset, blocks.
@@ -153,7 +165,7 @@ public final class SailMesh {
      * case where the cloth has nowhere to go; the search stops and leaves the
      * vertex where it was rather than flinging the cloth across the world.
      */
-    private static final double MAX_ROUTE = 4.0;
+    public static final double MAX_ROUTE = 4.0;
 
     /** Laplacian smoothing passes; 3 removes the cone artefact without over-flattening. */
     private static final int SMOOTH_PASSES = 3;
@@ -261,15 +273,17 @@ public final class SailMesh {
         Subdivided subdivided;
         List<Point2> outline;
         boolean[] pinned;
+        double[] base;
         int spokes;
         int rings;
         double centreA;
         double centreB;
         double maxRadius;
         for (int attempt = 0; ; attempt++) {
-            subdivided = subdivide(hull, cell);
+            subdivided = subdivide(hull, frame.hullOffsets(), cell);
             outline = subdivided.points();
             pinned = subdivided.pinned();
+            base = subdivided.base();
             spokes = outline.size();
 
             centreA = 0.0;
@@ -289,12 +303,22 @@ public final class SailMesh {
                 return Mesh.EMPTY;
             }
 
-            rings = Mth.clamp((int) Math.ceil(maxRadius / cell), 2, MAX_RINGS);
-            if ((rings + 1) * spokes <= MAX_VERTICES || attempt >= 64) {
+            rings = Math.max(2, (int) Math.ceil(maxRadius / cell));
+            // All three caps make the loop coarsen the whole grid. Clamping
+            // the rings after this loop, as the old code did, is what left a
+            // large sail with fine spokes and long radial steps — vertices
+            // skipped along the radius while the outline stayed dense.
+            if (((rings + 1) * spokes <= MAX_VERTICES
+                    && rings <= MAX_RINGS
+                    && spokes <= MAX_SPOKES)
+                    || attempt >= 64) {
                 break;
             }
             cell *= 1.1;
         }
+        // Only reachable if the loop hit its iteration cap; with the 1.1 growth
+        // it cannot be, but an unbounded array is not worth the risk.
+        rings = Math.min(rings, MAX_RINGS);
         Point2 centre = new Point2(centreA, centreB);
         // The grid never comes out exactly square — the last segment of an
         // edge and the outer ring are shorter than `cell` — so the clearance
@@ -312,6 +336,20 @@ public final class SailMesh {
         double yard = frame.minB();
         double belly = frame.bulge() * unfurl;
 
+        // Each outline point carries the normal offset of its anchor corner
+        // (zero for a coplanar rig), so a corner lands on its block even when
+        // that block is far above or below the plane of the others. It is
+        // blended towards the sheet's mean at the centre, which keeps the
+        // surface continuous instead of pulling every anchor into a cone at the
+        // pole. Scaled by unfurl together with the rest of the geometry: a
+        // furled sheet is gathered onto the spar, where no corner is anywhere
+        // near its anchor.
+        double meanBase = 0.0;
+        for (double value : base) {
+            meanBase += value;
+        }
+        meanBase /= base.length;
+
         for (int r = 0; r <= rings; r++) {
             double t = (double) r / rings;
             for (int i = 0; i < spokes; i++) {
@@ -327,8 +365,12 @@ public final class SailMesh {
                 double gatherA = Mth.clamp(point.x(), frame.yardMinA(), frame.yardMaxA());
                 a[k] = gatherA + (point.x() - gatherA) * unfurl;
                 b[k] = yard + (point.y() - yard) * unfurl;
-                // sin over [0, pi/2]: 0 at the outline, 1 at the centre.
-                offset[k] = belly * Math.sin(Math.PI * 0.5 * (1.0 - t));
+                // sin over [0, pi/2]: 0 at the outline, 1 at the centre. The
+                // anchor offset is added to it, not smoothed with it: the belly
+                // is the same dome on every sail, the anchor offset is where the
+                // rig happens to be crooked.
+                offset[k] = (meanBase + (base[i] - meanBase) * t) * unfurl
+                        + belly * Math.sin(Math.PI * 0.5 * (1.0 - t));
             }
         }
 
@@ -377,45 +419,64 @@ public final class SailMesh {
     }
 
     /**
-     * The outline, plus which of its points are anchor corners.
+     * The outline, plus which of its points are anchor corners and where each
+     * point sits relative to the sail plane.
      *
      * @param points the outline, counter-clockwise
      * @param pinned {@code pinned[i]} is true where {@code points[i]} is a hull
      *               vertex, i.e. an anchor: those are the points that must not
      *               move no matter what is in the way
+     * @param base   {@code base[i]} is the normal offset, in blocks, that
+     *               {@code points[i]} must keep: a hull corner's own anchor
+     *               offset, interpolated along the edge between two corners
      */
-    private record Subdivided(List<Point2> points, boolean[] pinned) {
+    private record Subdivided(List<Point2> points, boolean[] pinned, double[] base) {
     }
 
     /**
-     * Splits every hull edge so no segment exceeds {@code target}.
+     * Splits every hull edge so no segment exceeds {@code target}, carrying the
+     * anchors' out-of-plane offsets along the edge.
      *
      * <p>The target is chosen once for the whole mesh by {@link #build}, so a
      * very large sail degrades to slightly coarser segments everywhere rather
      * than in one direction only.
+     *
+     * <p>{@code hullOffsets} is parallel to {@code hull}; interpolating it
+     * linearly along each edge is what lets a cloth corner stay on an anchor
+     * that is not in the same plane as its neighbours, without bending the rest
+     * of the edge into a step.
      */
-    private static Subdivided subdivide(List<Point2> hull, double target) {
+    private static Subdivided subdivide(List<Point2> hull, List<Double> hullOffsets, double target) {
         int n = hull.size();
         List<Point2> points = new ArrayList<>();
         List<Boolean> pinned = new ArrayList<>();
+        List<Double> base = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             Point2 from = hull.get(i);
             Point2 to = hull.get((i + 1) % n);
             double length = Math.hypot(to.x() - from.x(), to.y() - from.y());
             int segments = Math.max(1, (int) Math.ceil(length / target));
+            double fromOffset = hullOffsets.get(i);
+            double toOffset = hullOffsets.get((i + 1) % n);
             // The end point belongs to the next edge, so only the interior
             // points are emitted here. s == 0 emits the hull vertex itself,
             // which is the anchor corner and therefore pinned.
             for (int s = 0; s < segments; s++) {
-                points.add(lerp(from, to, (double) s / segments));
+                double t = (double) s / segments;
+                points.add(lerp(from, to, t));
                 pinned.add(s == 0);
+                base.add(fromOffset + (toOffset - fromOffset) * t);
             }
         }
         boolean[] flags = new boolean[pinned.size()];
         for (int i = 0; i < flags.length; i++) {
             flags[i] = pinned.get(i);
         }
-        return new Subdivided(points, flags);
+        double[] baseValues = new double[base.size()];
+        for (int i = 0; i < baseValues.length; i++) {
+            baseValues[i] = base.get(i);
+        }
+        return new Subdivided(points, flags, baseValues);
     }
 
     /**

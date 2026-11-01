@@ -26,9 +26,14 @@ public final class SailworksBlockEntities {
             BLOCK_ENTITIES.register("sail_controller", SailworksBlockEntities::createControllerType);
 
     private static BlockEntityType<SailControllerBlockEntity> createControllerType() {
+        // One type for both variants: the decorative controller is the same
+        // block entity with every kinetic path short-circuited (see
+        // SailControllerBlockEntity#isDecorative). Registering it here is what
+        // lets the decor block have a block entity and the same renderer.
         return BlockEntityType.Builder
                 .of((pos, state) -> new SailControllerBlockEntity(SAIL_CONTROLLER.get(), pos, state),
-                        SailworksBlocks.SAIL_CONTROLLER.get())
+                        SailworksBlocks.SAIL_CONTROLLER.get(),
+                        SailworksBlocks.SAIL_CONTROLLER_DECOR.get())
                 .build(null);
     }
 

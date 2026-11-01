@@ -116,6 +116,7 @@ public final class GeometryCheck {
 
         checkMesh(horizontal);
         checkRouting(horizontal);
+        checkOffPlaneAnchor();
         checkLargeSail();
         checkYard();
         checkRigging();
@@ -336,6 +337,54 @@ public final class GeometryCheck {
     }
 
     /**
+     * An anchor that is not in the plane of the other three.
+     *
+     * <p>The fit projects every anchor onto the sail plane, so a corner can end
+     * up at the right {@code (a, b)} but the wrong depth — the cloth corner
+     * floats in front of its block. The frame now carries each corner's own
+     * out-of-plane component, and the mesh has to use it: the outline must pass
+     * through every anchor centre, not just through its projection.
+     *
+     * <p>Three anchors are coplanar and one sits 3 blocks off the plane, which
+     * is far enough that the fitted plane itself tilts. Every anchor is a hull
+     * corner here, so every one of them is testable.
+     */
+    private static void checkOffPlaneAnchor() {
+        List<Vec3> anchors = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 3));
+        SailFrame frame = SailGeometry.fit(new Vec3(1, 0, 0), anchors);
+        check("off-plane anchor: a frame exists", frame != null, null);
+        if (frame == null) {
+            return;
+        }
+        check("off-plane anchor: the frame keeps four corners", frame.hull().size() == 4,
+                frame.hull().size());
+        // The fitted plane tilts towards the far anchor, so the projected area
+        // is not the 12 of the coplanar square. What matters here is that the
+        // frame remembers the corner is off the plane at all.
+        boolean carriesOffset = false;
+        for (double offset : frame.hullOffsets()) {
+            carriesOffset |= Math.abs(offset) > 1.0e-6;
+        }
+        check("off-plane anchor: the frame carries the corner's distance from the plane",
+                carriesOffset, frame.hullOffsets());
+
+        Mesh mesh = SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR);
+        double worst = 0.0;
+        for (Vec3 anchor : anchors) {
+            double best = Double.MAX_VALUE;
+            for (int i = mesh.rings() * mesh.spokes(); i < mesh.vertices().size(); i++) {
+                Vertex vertex = mesh.vertices().get(i);
+                best = Math.min(best, frame.point(vertex.a(), vertex.b(), vertex.offset())
+                        .distanceTo(anchor));
+            }
+            worst = Math.max(worst, best);
+        }
+        check("off-plane anchor: every cloth corner touches its block", worst < 1.0e-6, worst);
+    }
+
+    /**
      * A sail far larger than the subdivision caps: the case where the grid has
      * to get coarser, and where a fixed-size probe left a gap for a block.
      *
@@ -350,7 +399,11 @@ public final class GeometryCheck {
         List<Vec3> big = List.of(
                 new Vec3(-10, 0, 0), new Vec3(10, 0, 0),
                 new Vec3(-10, -14, 0), new Vec3(10, -14, 0));
-        SailFrame frame = SailGeometry.fit(new Vec3(1, 0, 0), big);
+        // Taut on purpose: with slack cloth the default belly on a 280-block
+        // sail is already 3.2 blocks, which would lift the sheet clear of the
+        // pebble and make the probe test pass for the wrong reason.
+        SailFrame frame = SailGeometry.fit(new Vec3(1, 0, 0), big,
+                new SailGeometry.SailOptions(0, null, 1.0));
         check("large sail: a frame exists", frame != null, null);
         if (frame == null) {
             return;
@@ -402,6 +455,26 @@ public final class GeometryCheck {
             }
         }
         check("large sail: the surface between vertices is clear", surfaceInside == 0, surfaceInside);
+
+        // A 10x10 sail is the size that was reported as skipping vertices. It
+        // has to keep the full half-block cell in both directions: the old
+        // 2,400-vertex budget grew the cell, and the old ring clamp could
+        // coarsen the radius while leaving the outline dense.
+        List<Vec3> ten = List.of(
+                new Vec3(-5, 0, 0), new Vec3(5, 0, 0),
+                new Vec3(-5, -10, 0), new Vec3(5, -10, 0));
+        SailFrame tenFrame = SailGeometry.fit(new Vec3(1, 0, 0), ten);
+        check("10x10 sail: a frame exists", tenFrame != null, null);
+        if (tenFrame != null) {
+            Mesh tenMesh = SailMesh.build(tenFrame, 1.0f, SailMesh.OPEN_AIR);
+            double radial = Math.hypot(5.0, 5.0) / tenMesh.rings();
+            double tangential = 2.0 * (10.0 + 10.0) / tenMesh.spokes();
+            check("10x10 sail: the radial cell is still half a block", radial <= 0.5 + 1e-9, radial);
+            check("10x10 sail: the outline cell is still half a block", tangential <= 0.5 + 1e-9,
+                    tangential);
+            check("10x10 sail: within the vertex budget",
+                    tenMesh.vertices().size() <= SailMesh.MAX_VERTICES, tenMesh.vertices().size());
+        }
     }
 
     /** Is this (a, b) point exactly one of the fitted hull's corners? */

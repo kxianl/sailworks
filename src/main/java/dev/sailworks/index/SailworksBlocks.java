@@ -3,6 +3,7 @@ package dev.sailworks.index;
 import dev.sailworks.Sailworks;
 import dev.sailworks.content.anchor.SailAnchorBlock;
 import dev.sailworks.content.controller.SailControllerBlock;
+import dev.sailworks.content.controller.SailDecorControllerBlock;
 import dev.sailworks.content.mast.SailMastBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
@@ -48,6 +49,19 @@ public final class SailworksBlocks {
     public static final DeferredBlock<SailControllerBlock> SAIL_CONTROLLER = BLOCKS.register(
             "sail_controller",
             () -> new SailControllerBlock(BlockBehaviour.Properties.of()
+                    .mapColor(MapColor.WOOD)
+                    .strength(2.0f)
+                    .sound(SoundType.WOOD)
+                    .noOcclusion()
+                    .requiresCorrectToolForDrops()));
+
+    /**
+     * Decoration-only controller: same rig, same state and same renderer, but no
+     * shaft face and no thrust. See {@link SailDecorControllerBlock}.
+     */
+    public static final DeferredBlock<SailDecorControllerBlock> SAIL_CONTROLLER_DECOR = BLOCKS.register(
+            "sail_controller_decor",
+            () -> new SailDecorControllerBlock(BlockBehaviour.Properties.of()
                     .mapColor(MapColor.WOOD)
                     .strength(2.0f)
                     .sound(SoundType.WOOD)

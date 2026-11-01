@@ -128,7 +128,7 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
             return ItemInteractionResult.sidedSuccess(level.isClientSide);
         }
 
-        if (stack.is(Items.STICK) && player.isShiftKeyDown()) {
+        if (acceptsProbe() && stack.is(Items.STICK) && player.isShiftKeyDown()) {
             if (!level.isClientSide) {
                 controller.queueProbeImpulse(10.0);
                 player.displayClientMessage(Component.literal("Sailworks: probe impulse queued (10 N*s)"), true);
@@ -136,6 +136,17 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
             return ItemInteractionResult.SUCCESS;
         }
         return super.useItemOn(stack, state, level, pos, player, hand, hitResult);
+    }
+
+    /**
+     * Whether the shift-stick M1 probe applies to this block.
+     *
+     * <p>The decorative controller has no force to probe, so it overrides this
+     * to false rather than letting the block promise an impulse that the block
+     * entity will silently drop.
+     */
+    protected boolean acceptsProbe() {
+        return true;
     }
 
     @Override

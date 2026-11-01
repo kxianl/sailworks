@@ -137,7 +137,17 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         for (BlockPos anchor : be.getAnchors()) {
             box = box.minmax(new AABB(anchor));
         }
-        return box.inflate(2.0);
+        // The belly is part of the sail, and it can be as deep as the sheet is
+        // wide (see SailGeometry's bulge cap), so a fixed margin would cull a
+        // large sail that billows towards the camera. The routing may additionally
+        // push a vertex MAX_ROUTE blocks clear of an obstacle, so that is the
+        // floor of the margin even on a flat sheet.
+        double margin = 2.0 + SailMesh.MAX_ROUTE;
+        SailFrame frame = be.getSailFrame();
+        if (frame != null) {
+            margin += frame.bulge();
+        }
+        return box.inflate(margin);
     }
 
     @Override

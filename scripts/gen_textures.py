@@ -10,6 +10,8 @@ Writes:
   src/main/resources/assets/sailworks/textures/block/sail_controller_side.png
   src/main/resources/assets/sailworks/textures/block/sail_controller_face.png
   src/main/resources/assets/sailworks/textures/block/sail_controller_arrow.png
+  src/main/resources/assets/sailworks/textures/block/sail_controller_decor_side.png
+  src/main/resources/assets/sailworks/textures/block/sail_controller_decor_face.png
   src/main/resources/assets/sailworks/textures/block/sail_mast.png
   src/main/resources/assets/sailworks/textures/item/sail_link.png
 
@@ -146,6 +148,43 @@ def controller_face_pixel(x: int, y: int) -> tuple[int, int, int]:
     return plank_pixel(x, y)
 
 
+def controller_decor_side_pixel(x: int, y: int) -> tuple[int, int, int]:
+    """Decorative controller side: planks lashed with rope, not an iron collar.
+
+    The powered controller's iron band reads as a mast fitting with a shaft
+    behind it. The rope lashing reads as "tied on", which is the distinction a
+    player needs before placing the thing: this one is scenery.
+    """
+    if 6 <= y <= 9:
+        row = (ROPE, ROPE, ROPE_DARK, ROPE_DARK)[y - 6]
+        return clamp(row, noise(x, y))
+    return plank_pixel(x, y)
+
+
+def controller_decor_face_pixel(x: int, y: int) -> tuple[int, int, int]:
+    """Decorative medallion: a closed brass boss, with no shaft socket.
+
+    The powered face is a flange around a dark socket because a shaft goes in
+    there. This one keeps the flange ring and the corner bolts but fills the hub
+    solid, so it reads as ornament rather than as a place to attach power.
+    """
+    dx = x - 7.5
+    dy = y - 7.5
+    radius = math.hypot(dx, dy)
+
+    if x in (1, 2, 13, 14) and y in (1, 2, 13, 14):
+        return IRON_LIGHT if (x + y) % 2 == 0 else IRON_DARK
+
+    if radius < 2.0:
+        return clamp(BRASS_LIGHT, noise(x, y))
+    if radius < 3.4:
+        return clamp(BRASS if radius < 3.0 else BRASS_DARK, noise(x, y))
+    if 5.4 <= radius < 6.9:
+        return clamp(BRASS_LIGHT if radius >= 6.3 else BRASS, noise(x, y))
+
+    return plank_pixel(x, y)
+
+
 def marker_pixel(x: int, y: int) -> tuple[int, int, int]:
     """Flat brass swatch for the facing arrows.
 
@@ -238,6 +277,12 @@ def main() -> None:
 
     write_png(ASSETS / "block/sail_controller_arrow.png",
               opaque(grid(16, marker_pixel)))
+
+    write_png(ASSETS / "block/sail_controller_decor_side.png",
+              opaque(grid(16, controller_decor_side_pixel)))
+
+    write_png(ASSETS / "block/sail_controller_decor_face.png",
+              opaque(grid(16, controller_decor_face_pixel)))
 
     write_png(ASSETS / "block/sail_mast.png",
               opaque(grid(16, mast_pixel)))

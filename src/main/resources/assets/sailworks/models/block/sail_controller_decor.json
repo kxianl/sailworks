@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "sailworks:block/sail_controller_decor_side",
+    "down": "sailworks:block/sail_controller_decor_side",
+    "up": "sailworks:block/sail_controller_decor_side",
+    "north": "sailworks:block/sail_controller_decor_face",
+    "south": "sailworks:block/sail_controller_decor_face",
+    "east": "sailworks:block/sail_controller_decor_side",
+    "west": "sailworks:block/sail_controller_decor_side"
+  }
+}

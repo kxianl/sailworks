@@ -87,8 +87,10 @@ public final class SailworksConfig {
                 .defineInRange("maxAnchors", 8, 3, 32);
         MAX_SPAN = builder
                 .comment("Maximum distance in blocks between a controller and an anchor it may bind.",
-                        "Also the reach of the sail link, so a sail cannot be built across a base.")
-                .defineInRange("maxSpan", 16, 2, 64);
+                        "Also the reach of the sail link, so a sail cannot be built across a base.",
+                        "24 lets a 16x16 sail hang from a controller in one corner (a diagonal",
+                        "of 22.6); 16 only reached about 11x11 from a corner.")
+                .defineInRange("maxSpan", 24, 2, 64);
         builder.pop();
 
         PROBE_LOG_PHYSICS = builder
