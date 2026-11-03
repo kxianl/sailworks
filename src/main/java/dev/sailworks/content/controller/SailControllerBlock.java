@@ -6,6 +6,7 @@ import dev.sailworks.client.ClientHooks;
 import dev.sailworks.index.SailworksBlockEntities;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
@@ -13,11 +14,13 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.ItemInteractionResult;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.BannerItem;
 import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelReader;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
@@ -101,6 +104,7 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
      * Item interactions, in priority order:
      * <ol>
      *   <li>any dye recolours the cloth;</li>
+     *   <li>a banner copies its pattern layers onto the cloth;</li>
      *   <li>the M1 probe hook, kept out of the way on a stick.</li>
      * </ol>
      *
@@ -108,6 +112,12 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
      * a dye, and which one"; it returns null for everything else, so it cannot
      * swallow unrelated items. Dyeing does not require bound anchors — a furled
      * sail can be coloured before the anchors go up.
+     *
+     * <p>A plain banner (no pattern layers) clears the pattern instead of
+     * doing nothing, which is the only way to get back to plain cloth without
+     * breaking the controller. The banner is not consumed: it is being used as
+     * a stamp, not as material, and a player copying a pattern should not have
+     * to craft a second banner to adjust the sail again.
      */
     @Override
     public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
@@ -124,6 +134,27 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
                     stack.shrink(1);
                 }
                 level.playSound(null, pos, SoundEvents.DYE_USE, SoundSource.BLOCKS, 1.0f, 1.0f);
+            }
+            return ItemInteractionResult.sidedSuccess(level.isClientSide);
+        }
+
+        // Banner patterns are a data component, so this works for every banner
+        // colour and for patterns added by datapacks: the item does not have to
+        // be matched against a list. Only the layers are copied; the banner's
+        // base colour would fight the sail's own dye.
+        if (stack.getItem() instanceof BannerItem) {
+            BannerPatternLayers patterns = stack.getOrDefault(DataComponents.BANNER_PATTERNS,
+                    BannerPatternLayers.EMPTY);
+            if (!level.isClientSide) {
+                controller.setBannerPatterns(patterns);
+                boolean cleared = patterns.layers().isEmpty();
+                player.displayClientMessage(cleared
+                        ? Component.translatable("sailworks.message.banner_cleared")
+                        : Component.translatable("sailworks.message.banner_applied", patterns.layers().size()),
+                        true);
+                level.playSound(null, pos,
+                        cleared ? SoundEvents.ITEM_FRAME_REMOVE_ITEM : SoundEvents.ITEM_FRAME_ADD_ITEM,
+                        SoundSource.BLOCKS, 0.7f, 1.1f);
             }
             return ItemInteractionResult.sidedSuccess(level.isClientSide);
         }

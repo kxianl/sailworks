@@ -20,12 +20,14 @@ import net.minecraft.core.HolderLookup;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.LongTag;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.util.Mth;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
@@ -157,6 +159,21 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      */
     private DyeColor dye;
 
+    /**
+     * Banner pattern layers painted over the cloth, in application order.
+     *
+     * <p>Stored exactly as the banner item's {@code BANNER_PATTERNS} component,
+     * so copying is a straight component copy and a future pattern added by
+     * datapack works without this mod knowing its name. The banner's base
+     * colour is deliberately not copied: the sail already has its own dye, and
+     * applying a banner should add its pattern, not repaint the canvas.
+     *
+     * <p>Empty is the normal state (plain cloth). Capped on render, not here:
+     * vanilla draws at most 16 layers, and keeping the extra data costs nothing
+     * and would avoid losing a pattern if that cap ever changes.
+     */
+    private BannerPatternLayers bannerPatterns = BannerPatternLayers.EMPTY;
+
     public SailControllerBlockEntity(BlockEntityType<?> type, BlockPos pos, BlockState state) {
         super(type, pos, state);
     }
@@ -261,6 +278,14 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (dye != null) {
             tag.putString("Dye", dye.getSerializedName());
         }
+        // Encoded with the registry-aware provider rather than copied as raw
+        // NBT: a pattern is a holder, and an id from a removed datapack must
+        // fail to decode instead of being written back as garbage.
+        if (!bannerPatterns.layers().isEmpty()) {
+            tag.put("BannerPatterns", BannerPatternLayers.CODEC
+                    .encodeStart(registries.createSerializationContext(NbtOps.INSTANCE), bannerPatterns)
+                    .getOrThrow());
+        }
         tag.putFloat("Cloth", cloth);
         tag.putFloat("Thickness", halfThickness);
         super.write(tag, registries, clientPacket);
@@ -289,6 +314,15 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         // byName returns the fallback (null) for an unknown name, which is what
         // an old save or a removed colour should degrade to.
         dye = tag.contains("Dye") ? DyeColor.byName(tag.getString("Dye"), null) : null;
+        // Missing patterns are normal for every save from before banners; a
+        // pattern from a removed datapack decodes to empty, which leaves plain
+        // cloth rather than a half-broken render.
+        bannerPatterns = tag.contains("BannerPatterns")
+                ? BannerPatternLayers.CODEC
+                        .parse(registries.createSerializationContext(NbtOps.INSTANCE), tag.get("BannerPatterns"))
+                        .result()
+                        .orElse(BannerPatternLayers.EMPTY)
+                : BannerPatternLayers.EMPTY;
         // Saves from before the rigging screen have no cloth thickness: they get
         // the defaults, which is exactly what they were drawn with.
         cloth = clampCloth(tag.contains("Cloth") ? tag.getFloat("Cloth") : (float) SailGeometry.DEFAULT_CLOTH);
@@ -597,6 +631,28 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         sendData();
     }
 
+    /** Banner pattern layers painted over the cloth; empty is plain cloth. */
+    public BannerPatternLayers getBannerPatterns() {
+        return bannerPatterns;
+    }
+
+    /**
+     * Server only, like {@link #setDyeColor}: copying a banner is a block
+     * interaction, so the sync packet is sent from here.
+     *
+     * <p>Passing {@link BannerPatternLayers#EMPTY} clears the pattern, which is
+     * what a plain (unpatterned) banner does.
+     */
+    public void setBannerPatterns(BannerPatternLayers patterns) {
+        BannerPatternLayers next = patterns == null ? BannerPatternLayers.EMPTY : patterns;
+        if (bannerPatterns.equals(next)) {
+            return;
+        }
+        bannerPatterns = next;
+        setChanged();
+        sendData();
+    }
+
     // ---------------------------------------------------------------------
     // Rigging (cloth and thickness)
     // ---------------------------------------------------------------------
@@ -690,11 +746,22 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                 .forGoggles(tooltip, 1);
 
         // The yard is what decides the sail's plane, so the goggles report how
-        // many of its two ends are bound rather than just "yes/no".
-        Lang.builder(Sailworks.MOD_ID)
-                .translate("goggles.masts", masts.size(), MAST_SLOTS)
-                .style(masts.size() >= MAST_SLOTS ? ChatFormatting.GRAY : ChatFormatting.RED)
-                .forGoggles(tooltip, 1);
+        // many of its two ends are bound rather than just "yes/no". The
+        // decorative controller can never furl, so it needs no yard: saying
+        // "0/2" in red there would send the player building two blocks that
+        // change nothing. A complete pair still gets the normal reading, since
+        // two mast heads do decide the plane for either variant.
+        if (!isDecorative() || masts.size() >= MAST_SLOTS) {
+            Lang.builder(Sailworks.MOD_ID)
+                    .translate("goggles.masts", masts.size(), MAST_SLOTS)
+                    .style(masts.size() >= MAST_SLOTS ? ChatFormatting.GRAY : ChatFormatting.RED)
+                    .forGoggles(tooltip, 1);
+        } else {
+            Lang.builder(Sailworks.MOD_ID)
+                    .translate("goggles.masts_optional")
+                    .style(ChatFormatting.GRAY)
+                    .forGoggles(tooltip, 1);
+        }
 
         if (anchorCount < SailGeometry.MIN_ANCHORS) {
             // No polygon, no sail: say how to fix it instead of printing 0.0.

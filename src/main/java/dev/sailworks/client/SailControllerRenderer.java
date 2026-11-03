@@ -12,12 +12,14 @@ import dev.sailworks.sail.SailMesh.Triangle;
 import dev.sailworks.sail.SailMesh.Vertex;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.Sheets;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.DyeColor;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
@@ -87,6 +89,34 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
     /** Below this unfurl the sheet is invisible and only the roll is drawn. */
     private static final float MIN_VISIBLE_UNFURL = 0.02f;
+
+    /**
+     * Banner pattern geometry, in the pattern texture's own pixels.
+     *
+     * <p>Every banner pattern texture is 64x64 and the flag model's front face
+     * is the 20x40 rectangle at (1, 1) — that is the unwrap vanilla's
+     * {@code ModelPart.Cube} produces for the 20x40x1 flag box. Sampling the
+     * same rectangle means a banner's pattern lands on the sail the way it
+     * lands on the banner, only stretched to the sail's bounding rectangle.
+     */
+    private static final double BANNER_TEXTURE = 64.0;
+    private static final double BANNER_U0 = 1.0;
+    private static final double BANNER_V0 = 1.0;
+    private static final double BANNER_WIDTH = 20.0;
+    private static final double BANNER_HEIGHT = 40.0;
+
+    /** Vanilla draws at most this many banner layers; so do we. */
+    private static final int MAX_PATTERNS = 16;
+
+    /**
+     * How far the pattern sits outside the cloth face, blocks.
+     *
+     * <p>The sheet's front face is at {@code thickness}; the pattern needs to
+     * be in front of it or it z-fights the weave. 0.003 is the same lift the
+     * facing arrows use, which is enough at any view distance the sail is
+     * legible from.
+     */
+    private static final double PATTERN_LIFT = 0.003;
 
     /**
      * Unfurl change that forces a mesh rebuild. The client chaser moves the
@@ -182,6 +212,10 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         DyeColor dye = be.getDyeColor();
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
         drawSheet(consumer, pose, frame, origin, mesh, thickness, rgb, packedLight, packedOverlay);
+        // Patterns sit on top of the cloth but under the spar: they belong to
+        // the sheet, not to the rigging.
+        drawPatterns(buffers, pose, frame, origin, mesh, thickness, be.getBannerPatterns(),
+                packedLight, packedOverlay);
         // The yard is a spar, not cloth: it keeps the plain texture.
         drawYard(consumer, pose, frame, origin, packedLight, packedOverlay);
     }
@@ -442,6 +476,88 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     /** A mesh vertex in the space the pose stack is in. */
     private static Vec3 position(SailFrame frame, Vec3 origin, Vertex vertex, double offsetBias) {
         return origin.add(frame.point(vertex.a(), vertex.b(), vertex.offset() + offsetBias));
+    }
+
+    // ------------------------------------------------------------------
+    // Banner patterns
+    // ------------------------------------------------------------------
+
+    /**
+     * Paints the controller's banner pattern layers over the cloth.
+     *
+     * <p>Each layer is a separate texture in the banner-pattern atlas, tinted
+     * by its dye colour, and is drawn on the same triangles as the cloth a few
+     * millimetres in front of each face. That is deliberate: reusing the mesh
+     * means the pattern follows the belly, the edge bow and the routing
+     * exactly, and the triangles clip it to the sail's outline — a rectangle
+     * decal would hang off a triangular sail.
+     *
+     * <p>The pattern is mapped from the sail's bounding rectangle onto the
+     * banner's 20x40 flag face, so a pattern keeps its proportions relative to
+     * the sail rather than to its block count. The back face gets the same UVs
+     * and therefore reads mirrored, which is what a real banner does too.
+     *
+     * <p>Cutout, not translucent: pattern textures are hard masks, and a
+     * depth-writing pass cannot be hidden by the cloth if the two render types
+     * are flushed in the other order.
+     */
+    private static void drawPatterns(MultiBufferSource buffers, PoseStack.Pose pose, SailFrame frame,
+                                     Vec3 origin, Mesh mesh, float thickness, BannerPatternLayers patterns,
+                                     int light, int overlay) {
+        if (mesh.isEmpty() || patterns.layers().isEmpty()) {
+            return;
+        }
+        double spanA = frame.maxA() - frame.minA();
+        double spanB = frame.maxB() - frame.minB();
+        if (spanA < 1.0e-9 || spanB < 1.0e-9) {
+            return;
+        }
+
+        Vec3 front = frame.normal();
+        Vec3 back = front.scale(-1.0);
+        double bias = thickness + PATTERN_LIFT;
+        int layers = Math.min(patterns.layers().size(), MAX_PATTERNS);
+        for (int index = 0; index < layers; index++) {
+            BannerPatternLayers.Layer layer = patterns.layers().get(index);
+            // The sprite wrapper maps our [0, 1] UVs into the pattern's region
+            // of the shared banner-pattern atlas; RenderType's texture is the
+            // atlas, not the individual file.
+            VertexConsumer consumer = Sheets.getBannerMaterial(layer.pattern())
+                    .buffer(buffers, RenderType::entityCutoutNoCull);
+            int rgb = layer.color().getTextureDiffuseColor();
+            for (Triangle triangle : mesh.triangles()) {
+                patternTriangle(consumer, pose, frame, origin, mesh.vertices(), triangle, spanA, spanB,
+                        bias, front, rgb, light, overlay);
+                patternTriangle(consumer, pose, frame, origin, mesh.vertices(), triangle, spanA, spanB,
+                        -bias, back, rgb, light, overlay);
+            }
+        }
+    }
+
+    /** One triangle of one pattern layer, submitted as a degenerate quad. */
+    private static void patternTriangle(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
+                                        Vec3 origin, List<Vertex> vertices, Triangle triangle,
+                                        double spanA, double spanB, double offsetBias, Vec3 normal,
+                                        int rgb, int light, int overlay) {
+        Vertex v0 = vertices.get(triangle.i0());
+        Vertex v1 = vertices.get(triangle.i1());
+        Vertex v2 = vertices.get(triangle.i2());
+        patternVertex(consumer, pose, frame, origin, v0, spanA, spanB, offsetBias, normal, rgb, light, overlay);
+        patternVertex(consumer, pose, frame, origin, v1, spanA, spanB, offsetBias, normal, rgb, light, overlay);
+        patternVertex(consumer, pose, frame, origin, v2, spanA, spanB, offsetBias, normal, rgb, light, overlay);
+        patternVertex(consumer, pose, frame, origin, v2, spanA, spanB, offsetBias, normal, rgb, light, overlay);
+    }
+
+    private static void patternVertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
+                                      Vec3 origin, Vertex vertex, double spanA, double spanB,
+                                      double offsetBias, Vec3 normal, int rgb, int light, int overlay) {
+        Vec3 position = position(frame, origin, vertex, offsetBias);
+        // Banner flag face: the 20x40 rectangle at (1, 1) in a 64x64 pattern
+        // texture (see ModelPart.Cube's box unwrap). b grows away from the
+        // yard, and the banner's v grows downwards, so the two line up.
+        float u = (float) ((BANNER_U0 + BANNER_WIDTH * (vertex.a() - frame.minA()) / spanA) / BANNER_TEXTURE);
+        float v = (float) ((BANNER_V0 + BANNER_HEIGHT * (vertex.b() - frame.minB()) / spanB) / BANNER_TEXTURE);
+        vertex(consumer, pose, position, normal, rgb, light, overlay, new float[]{u, v});
     }
 
     // ------------------------------------------------------------------
