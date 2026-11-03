@@ -165,8 +165,9 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
      * <p>Stored exactly as the banner item's {@code BANNER_PATTERNS} component,
      * so copying is a straight component copy and a future pattern added by
      * datapack works without this mod knowing its name. The banner's base
-     * colour is deliberately not copied: the sail already has its own dye, and
-     * applying a banner should add its pattern, not repaint the canvas.
+     * colour is not part of this component (it comes from the item), so the
+     * block interaction sets the sail's dye separately; the two together make
+     * the cloth look like the banner stretched over the rig.
      *
      * <p>Empty is the normal state (plain cloth). Capped on render, not here:
      * vanilla draws at most 16 layers, and keeping the extra data costs nothing

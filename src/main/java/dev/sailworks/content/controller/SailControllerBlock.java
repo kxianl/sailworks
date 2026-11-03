@@ -104,7 +104,7 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
      * Item interactions, in priority order:
      * <ol>
      *   <li>any dye recolours the cloth;</li>
-     *   <li>a banner copies its pattern layers onto the cloth;</li>
+     *   <li>a banner copies its base colour and pattern layers onto the cloth;</li>
      *   <li>the M1 probe hook, kept out of the way on a stick.</li>
      * </ol>
      *
@@ -113,11 +113,14 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
      * swallow unrelated items. Dyeing does not require bound anchors — a furled
      * sail can be coloured before the anchors go up.
      *
-     * <p>A plain banner (no pattern layers) clears the pattern instead of
-     * doing nothing, which is the only way to get back to plain cloth without
-     * breaking the controller. The banner is not consumed: it is being used as
-     * a stamp, not as material, and a player copying a pattern should not have
-     * to craft a second banner to adjust the sail again.
+     * <p>The base colour follows the banner, so the result looks like the banner
+     * stretched onto the sail: a white banner with a red cross gives white cloth
+     * with a red cross. A plain banner (no pattern layers) still repaints the
+     * cloth in its own colour and clears the pattern, which is the only way to
+     * get back to plain cloth without breaking the controller. The banner is not
+     * consumed: it is being used as a stamp, not as material, and a player
+     * copying a pattern should not have to craft a second banner to adjust the
+     * sail again.
      */
     @Override
     public ItemInteractionResult useItemOn(ItemStack stack, BlockState state, Level level, BlockPos pos,
@@ -140,12 +143,15 @@ public class SailControllerBlock extends DirectionalKineticBlock implements IBE<
 
         // Banner patterns are a data component, so this works for every banner
         // colour and for patterns added by datapacks: the item does not have to
-        // be matched against a list. Only the layers are copied; the banner's
-        // base colour would fight the sail's own dye.
-        if (stack.getItem() instanceof BannerItem) {
+        // be matched against a list. The whole banner is stamped, base colour
+        // included: the banner's colour comes from the item (and ultimately the
+        // wool it was crafted from), not from a data component, so it has to be
+        // read here rather than copied with the layers.
+        if (stack.getItem() instanceof BannerItem banner) {
             BannerPatternLayers patterns = stack.getOrDefault(DataComponents.BANNER_PATTERNS,
                     BannerPatternLayers.EMPTY);
             if (!level.isClientSide) {
+                controller.setDyeColor(banner.getColor());
                 controller.setBannerPatterns(patterns);
                 boolean cleared = patterns.layers().isEmpty();
                 player.displayClientMessage(cleared
