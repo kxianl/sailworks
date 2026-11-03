@@ -116,6 +116,7 @@ public final class GeometryCheck {
 
         checkMesh(horizontal);
         checkRouting(horizontal);
+        checkEdgeBow();
         checkOffPlaneAnchor();
         checkLargeSail();
         checkYard();
@@ -128,14 +129,16 @@ public final class GeometryCheck {
     }
 
     /**
-     * The cloth mesh has to be a triangulation of the hull: covered exactly
+     * The cloth mesh has to be a triangulation of the outline: covered exactly
      * once (no holes, no doubled triangles), no degenerate triangles, all
-     * triangles small, and the outline still sitting on the anchors.
+     * triangles small, and the outline still tied to the anchors.
      *
      * <p>The "covered exactly once" check is the one that matters: the sum of
-     * the projected triangle areas can only equal the hull area if nothing is
-     * missing and nothing is drawn twice, which is exactly the failure the
-     * first radial mesh showed in game.
+     * the projected triangle areas can only equal the outline polygon's area if
+     * nothing is missing and nothing is drawn twice, which is exactly the
+     * failure the first radial mesh showed in game. The outline polygon, not
+     * the anchor hull, because slack cloth bows its free edges outward (see
+     * {@link #checkEdgeBow}); a taut sail still makes the two identical.
      */
     private static void checkMesh(SailFrame frame) {
         if (frame == null) {
@@ -160,9 +163,17 @@ public final class GeometryCheck {
                     Math.max(distance(v0, v1), Math.max(distance(v1, v2), distance(v2, v0))));
         }
 
-        check("mesh: covers the hull exactly once",
-                Math.abs(covered - frame.area()) < 1e-6 * Math.max(1.0, frame.area()),
-                covered + " vs " + frame.area());
+        // The body is a triangulation of the *outline*, which for slack cloth
+        // is the hull inflated by the edge bows on every free edge. Comparing
+        // against the outline polygon still catches holes and doubled
+        // triangles; the second check pins down that the bow only ever adds
+        // area outside the hull and never moves a corner inward.
+        double outlineArea = outlinePolygonArea(mesh);
+        check("mesh: covers the outline exactly once",
+                Math.abs(covered - outlineArea) < 1e-6 * Math.max(1.0, outlineArea),
+                covered + " vs " + outlineArea);
+        check("mesh: the outline contains the anchor hull",
+                outlineArea >= frame.area() - 1e-9, outlineArea + " vs " + frame.area());
         check("mesh: no degenerate triangle", smallest > 1e-9, smallest);
         // The grid diagonal, not the grid side: a triangle's longest edge spans
         // one radial step and one spoke step, so twice MAX_EDGE is the bound.
@@ -170,21 +181,32 @@ public final class GeometryCheck {
         check("mesh: outline is subdivided", mesh.spokes() >= 12, mesh.spokes());
         check("mesh: radius is subdivided", mesh.rings() >= 3, mesh.rings());
 
+        // Anchor corners are pinned exactly. A non-corner point may only sit
+        // outside the hull by the bow of its own edge, and never along the
+        // normal: the bow is in-plane.
+        double bow = maxEdgeBow(frame);
         boolean outlineOnAnchors = true;
         int outlineStart = mesh.rings() * mesh.spokes();
         for (int i = outlineStart; i < mesh.vertices().size(); i++) {
             Vertex vertex = mesh.vertices().get(i);
+            double allowance = isHullCorner(frame, vertex.a(), vertex.b()) ? 0.0 : bow;
             if (Math.abs(vertex.offset()) > 1e-9
-                    || distanceToHull(frame, vertex.a(), vertex.b()) > 1e-9) {
+                    || distanceToHull(frame, vertex.a(), vertex.b()) > allowance + 1e-9) {
                 outlineOnAnchors = false;
                 break;
             }
         }
-        check("mesh: outline stays on the anchor hull", outlineOnAnchors, null);
+        check("mesh: outline is the hull bowed by at most one edge bow", outlineOnAnchors, null);
 
         // Furling pulls the cloth towards the yard: every point has to end up
-        // between the yard line and half way down, never past it.
-        Mesh half = SailMesh.build(frame, 0.5f, SailMesh.OPEN_AIR);
+        // between the yard line and half way down, never past it. Measured on a
+        // taut copy of the same hull: a slack edge is bowed *and* the bow
+        // itself scales with unfurl, which would make the exact half-way
+        // bound depend on the cloth setting this test is not about.
+        SailFrame taut = new SailFrame(frame.axis(), frame.down(), frame.normal(), frame.hull(),
+                frame.hullOffsets(), frame.minA(), frame.maxA(), frame.minB(), frame.maxB(),
+                frame.yardMinA(), frame.yardMaxA(), frame.area(), 0.0);
+        Mesh half = SailMesh.build(taut, 0.5f, SailMesh.OPEN_AIR);
         double lowest = Double.MAX_VALUE;
         double highest = -Double.MAX_VALUE;
         for (Vertex vertex : half.vertices()) {
@@ -195,6 +217,72 @@ public final class GeometryCheck {
         check("mesh: furling collapses towards the yard",
                 Math.abs(lowest - frame.minB()) < 1e-9 && Math.abs(highest - expectedHighest) < 1e-9,
                 lowest + ".." + highest);
+    }
+
+    /**
+     * Slack cloth bows its free edges outward.
+     *
+     * <p>This is the shape the cloth slider is supposed to have: the dome alone
+     * left a 200% sail looking like a rigid outline with a soft middle, because
+     * every seam stayed a straight chord between two anchors. The bow has to
+     * stay zero on a taut sheet, has to be visible at full slack, and must not
+     * touch the yard edge — the cloth is laced to the spar there.
+     */
+    private static void checkEdgeBow() {
+        List<Vec3> square = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 0));
+        Vec3 axis = new Vec3(1, 0, 0);
+        SailFrame taut = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 1.0));
+        SailFrame slack = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 2.0));
+        check("edge bow: frames exist", taut != null && slack != null, null);
+        if (taut == null || slack == null) {
+            return;
+        }
+
+        Mesh tautMesh = SailMesh.build(taut, 1.0f, SailMesh.OPEN_AIR);
+        Mesh slackMesh = SailMesh.build(slack, 1.0f, SailMesh.OPEN_AIR);
+        double tautArea = outlinePolygonArea(tautMesh);
+        double slackArea = outlinePolygonArea(slackMesh);
+        check("edge bow: a taut sail has a straight outline", near(tautArea, taut.area()), tautArea);
+        check("edge bow: slack cloth bows the outline outward", slackArea > tautArea + 0.1,
+                slackArea - tautArea);
+
+        // The foot (away from the yard, b = maxB) and the two sides (a = minA /
+        // maxA) all have a midpoint that is a grid vertex here, so the sagitta
+        // is measurable exactly.
+        double bowFoot = SailMesh.edgeBow(4.0, slack.bulge());
+        double bowSide = SailMesh.edgeBow(3.0, slack.bulge());
+        double furthestB = -Double.MAX_VALUE;
+        double furthestA = -Double.MAX_VALUE;
+        boolean yardStraight = true;
+        int outlineStart = slackMesh.rings() * slackMesh.spokes();
+        for (int i = outlineStart; i < slackMesh.vertices().size(); i++) {
+            Vertex vertex = slackMesh.vertices().get(i);
+            if (isHullCorner(slack, vertex.a(), vertex.b())) {
+                continue;
+            }
+            furthestB = Math.max(furthestB, vertex.b());
+            furthestA = Math.max(furthestA, vertex.a());
+            // A point on the yard edge keeps b = minB; it must also still be on
+            // the straight top edge of the hull.
+            if (Math.abs(vertex.b() - slack.minB()) < 1e-9
+                    && distanceToHull(slack, vertex.a(), vertex.b()) > 1e-9) {
+                yardStraight = false;
+            }
+        }
+        check("edge bow: the foot bows past the anchor line",
+                furthestB > slack.maxB() + 0.5 * bowFoot, furthestB - slack.maxB());
+        check("edge bow: the sides bow outwards",
+                furthestA > slack.maxA() + 0.5 * bowSide, furthestA - slack.maxA());
+        check("edge bow: the yard edge is not bowed off the spar", yardStraight, null);
+
+        // Every corner is still exactly on its anchor: the bow profile is zero
+        // there, and the pinned flag keeps routing from moving it later.
+        for (Point2 corner : slack.hull()) {
+            check("edge bow: corner " + corner + " stays on its anchor",
+                    outlineHasCorner(slackMesh, corner), null);
+        }
     }
 
     /**
@@ -248,20 +336,24 @@ public final class GeometryCheck {
         check("routing: both cloth faces clear the block", facesInside == 0, facesInside);
 
         // The last ring is the outline. Its vertices must still lie on the hull
-        // outline in (a, b), which is what keeps the cloth attached; only the
-        // billow along the normal may change.
+        // outline in (a, b) — or outside it by no more than the slack bow of
+        // their own edge — which is what keeps the cloth attached; only the
+        // billow along the normal may change. Anchor corners are exact.
         int outlineStart = routed.rings() * routed.spokes();
         int cornersPinned = 0;
         int cornersMoved = 0;
         int edgeRouted = 0;
         boolean outlineOnHull = true;
+        double bow = maxEdgeBow(frame);
         for (int i = outlineStart; i < routed.vertices().size(); i++) {
             Vertex vertex = routed.vertices().get(i);
-            if (distanceToHull(frame, vertex.a(), vertex.b()) > 1e-9) {
+            boolean corner = isHullCorner(frame, vertex.a(), vertex.b());
+            double allowance = corner ? 0.0 : bow;
+            if (distanceToHull(frame, vertex.a(), vertex.b()) > allowance + 1e-9) {
                 outlineOnHull = false;
                 break;
             }
-            if (isHullCorner(frame, vertex.a(), vertex.b())) {
+            if (corner) {
                 cornersPinned++;
                 if (Math.abs(vertex.offset()) > 1e-9) {
                     cornersMoved++;
@@ -656,6 +748,59 @@ public final class GeometryCheck {
     private static double distance(Vertex a, Vertex b) {
         return Math.sqrt(Math.pow(b.a() - a.a(), 2) + Math.pow(b.b() - a.b(), 2)
                 + Math.pow(b.offset() - a.offset(), 2));
+    }
+
+    /**
+     * Area of the (a, b) polygon under the outermost ring, blocks squared.
+     *
+     * <p>This is the region the mesh actually covers: the anchor hull plus the
+     * outward bow of every free edge. A taut sail makes it the hull area.
+     */
+    private static double outlinePolygonArea(Mesh mesh) {
+        int start = mesh.rings() * mesh.spokes();
+        double doubled = 0.0;
+        for (int i = 0; i < mesh.spokes(); i++) {
+            Vertex here = mesh.vertices().get(start + i);
+            Vertex next = mesh.vertices().get(start + (i + 1) % mesh.spokes());
+            doubled += here.a() * next.b() - next.a() * here.b();
+        }
+        return Math.abs(doubled) * 0.5;
+    }
+
+    /**
+     * Largest outward bow any hull edge gets at full unfurl, blocks.
+     *
+     * <p>The yard edge is skipped, mirroring {@link SailMesh} — it is laced to
+     * the spar and stays straight.
+     */
+    private static double maxEdgeBow(SailFrame frame) {
+        List<Point2> hull = frame.hull();
+        double max = 0.0;
+        for (int i = 0; i < hull.size(); i++) {
+            Point2 from = hull.get(i);
+            Point2 to = hull.get((i + 1) % hull.size());
+            boolean onYard = Math.abs(from.y() - frame.minB()) < 1e-9
+                    && Math.abs(to.y() - frame.minB()) < 1e-9;
+            if (onYard) {
+                continue;
+            }
+            double length = Math.hypot(to.x() - from.x(), to.y() - from.y());
+            max = Math.max(max, SailMesh.edgeBow(length, frame.bulge()));
+        }
+        return max;
+    }
+
+    /** True when the outline ring contains this exact (a, b) point. */
+    private static boolean outlineHasCorner(Mesh mesh, Point2 corner) {
+        int start = mesh.rings() * mesh.spokes();
+        for (int i = start; i < mesh.vertices().size(); i++) {
+            Vertex vertex = mesh.vertices().get(i);
+            if (Math.abs(vertex.a() - corner.x()) < 1e-9
+                    && Math.abs(vertex.b() - corner.y()) < 1e-9) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Shortest distance from an (a, b) point to the hull outline, in blocks. */

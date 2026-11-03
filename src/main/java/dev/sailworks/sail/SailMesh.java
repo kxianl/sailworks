@@ -32,7 +32,9 @@ import java.util.List;
  *   <li>outline: the convex hull of the anchors, every edge split into
  *       segments no longer than {@link #MAX_EDGE}, carrying each corner's
  *       distance from the sail plane so the corner can reach its block even
- *       when the anchors are not coplanar;</li>
+ *       when the anchors are not coplanar. A free edge bows outward by the
+ *       slack (see {@link #EDGE_BOW_FRACTION}), except the yard edge, which
+ *       is laced to the spar and must stay straight;</li>
  *   <li>rings: straight lines from the sheet centre to each outline point,
  *       spaced no further than {@link #MAX_EDGE} apart radially;</li>
  *   <li>billow: a membrane profile that is zero on the outline and largest at
@@ -182,6 +184,40 @@ public final class SailMesh {
     private static final int DILATE_PASSES = 16;
 
     /**
+     * How much a free hull edge bows outward when the cloth is slack.
+     *
+     * <p>Unit: the sagitta at the edge midpoint, as a fraction of the belly
+     * depth {@link SailFrame#bulge()}. It is zero on a taut sheet, so a sail at
+     * 100% cloth still has ruler-straight edges.
+     *
+     * <p>The dome model already spends all the extra cloth on the interior
+     * (see {@code SailGeometry.AREA_PER_BELLY}); this bow is a shape effect on
+     * top of it, not a second area budget. It exists because a real slack sail
+     * does not have straight seams: the foot and the leeches visibly curve, and
+     * without that a 200% sail reads as a dome with a rigid outline.
+     *
+     * <p>0.35 is an uncalibrated feel number: large enough to see on the foot of
+     * a big sail, small enough that the edge still reads as an edge. It is
+     * capped again per edge by {@link #EDGE_BOW_MAX_FRACTION}, so a short edge
+     * cannot bow further than it is long.
+     */
+    public static final double EDGE_BOW_FRACTION = 0.35;
+
+    /** Cap on an edge bow as a fraction of that edge's length, dimensionless. */
+    private static final double EDGE_BOW_MAX_FRACTION = 0.15;
+
+    /**
+     * Sagitta of the outward bow on one hull edge, blocks.
+     *
+     * @param edgeLength edge length in the sail plane, blocks
+     * @param slack      belly depth at the same unfurl, blocks; 0 gives a
+     *                   straight edge
+     */
+    public static double edgeBow(double edgeLength, double slack) {
+        return Math.min(EDGE_BOW_FRACTION * slack, EDGE_BOW_MAX_FRACTION * edgeLength);
+    }
+
+    /**
      * "Is this point inside something solid?"
      *
      * <p>The point is in frame space (relative to the frame origin, i.e. the
@@ -269,6 +305,12 @@ public final class SailMesh {
             perimeter += Math.hypot(to.x() - from.x(), to.y() - from.y());
         }
 
+        // Belly depth at this unfurl, blocks. Also the slack that drives the
+        // outward bow of the free edges; declared before the subdivision loop
+        // because the outline shape depends on it.
+        double yard = frame.minB();
+        double belly = frame.bulge() * unfurl;
+
         double cell = Math.max(MAX_EDGE, perimeter / MAX_SPOKES);
         Subdivided subdivided;
         List<Point2> outline;
@@ -280,7 +322,7 @@ public final class SailMesh {
         double centreB;
         double maxRadius;
         for (int attempt = 0; ; attempt++) {
-            subdivided = subdivide(hull, frame.hullOffsets(), cell);
+            subdivided = subdivide(hull, frame.hullOffsets(), cell, belly, yard);
             outline = subdivided.points();
             pinned = subdivided.pinned();
             base = subdivided.base();
@@ -332,9 +374,6 @@ public final class SailMesh {
         double[] a = new double[rows * spokes];
         double[] b = new double[rows * spokes];
         double[] offset = new double[rows * spokes];
-
-        double yard = frame.minB();
-        double belly = frame.bulge() * unfurl;
 
         // Each outline point carries the normal offset of its anchor corner
         // (zero for a coplanar rig), so a corner lands on its block even when
@@ -445,8 +484,20 @@ public final class SailMesh {
      * linearly along each edge is what lets a cloth corner stay on an anchor
      * that is not in the same plane as its neighbours, without bending the rest
      * of the edge into a step.
+     *
+     * <p>Every edge except the yard edge also bows outward, away from the sheet
+     * centre, by {@link #edgeBow}. The bow is zero at both corners (the
+     * {@code sin} profile), so the anchors stay exact; it is a displacement in
+     * the (a, b) plane, not along the normal, because it changes the silhouette
+     * of the edge rather than the billow. The yard edge is exempt: the cloth is
+     * laced to the spar there, and bowing it would lift the head of the sail off
+     * the yard it hangs from.
+     *
+     * @param slack belly depth at this unfurl, blocks; 0 gives straight edges
+     * @param yardB b of the yard line (the frame's {@code minB}), blocks
      */
-    private static Subdivided subdivide(List<Point2> hull, List<Double> hullOffsets, double target) {
+    private static Subdivided subdivide(List<Point2> hull, List<Double> hullOffsets, double target,
+                                        double slack, double yardB) {
         int n = hull.size();
         List<Point2> points = new ArrayList<>();
         List<Boolean> pinned = new ArrayList<>();
@@ -454,16 +505,30 @@ public final class SailMesh {
         for (int i = 0; i < n; i++) {
             Point2 from = hull.get(i);
             Point2 to = hull.get((i + 1) % n);
-            double length = Math.hypot(to.x() - from.x(), to.y() - from.y());
+            double dx = to.x() - from.x();
+            double dy = to.y() - from.y();
+            double length = Math.hypot(dx, dy);
             int segments = Math.max(1, (int) Math.ceil(length / target));
             double fromOffset = hullOffsets.get(i);
             double toOffset = hullOffsets.get((i + 1) % n);
+            boolean onYard = Math.abs(from.y() - yardB) < 1.0e-9
+                    && Math.abs(to.y() - yardB) < 1.0e-9;
+            double bow = onYard || length < 1.0e-12 ? 0.0 : edgeBow(length, slack);
+            // The hull is counter-clockwise, so (dy, -dx) is the outward
+            // normal of the edge. A zero-length edge cannot happen in a convex
+            // hull, but dividing by it would poison every point on the edge.
+            double outA = length < 1.0e-12 ? 0.0 : dy / length;
+            double outB = length < 1.0e-12 ? 0.0 : -dx / length;
             // The end point belongs to the next edge, so only the interior
             // points are emitted here. s == 0 emits the hull vertex itself,
             // which is the anchor corner and therefore pinned.
             for (int s = 0; s < segments; s++) {
                 double t = (double) s / segments;
-                points.add(lerp(from, to, t));
+                // sin(pi*t): 0 at both corners, 1 at the middle of the edge.
+                double wave = Math.sin(Math.PI * t);
+                points.add(new Point2(
+                        from.x() + dx * t + outA * bow * wave,
+                        from.y() + dy * t + outB * bow * wave));
                 pinned.add(s == 0);
                 base.add(fromOffset + (toOffset - fromOffset) * t);
             }
