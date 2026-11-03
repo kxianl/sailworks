@@ -8,6 +8,7 @@ import dev.sailworks.content.mast.SailMastBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.state.BlockBehaviour;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.MapColor;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.neoforge.registries.DeferredBlock;
@@ -67,6 +68,21 @@ public final class SailworksBlocks {
                     .sound(SoundType.WOOD)
                     .noOcclusion()
                     .requiresCorrectToolForDrops()));
+
+    /**
+     * True for either controller variant: the powered one and the decorative
+     * one.
+     *
+     * <p>They are different blocks sharing one block entity type, so any code
+     * that recognises "a controller you can bind a sail to" has to test both.
+     * Routing that test through this method means a future third variant only
+     * has to be added here; checking {@code SAIL_CONTROLLER} directly in the
+     * sail link is exactly how the decorative controller ended up not
+     * accepting a sail at all.
+     */
+    public static boolean isController(BlockState state) {
+        return state.is(SAIL_CONTROLLER.get()) || state.is(SAIL_CONTROLLER_DECOR.get());
+    }
 
     public static void register(IEventBus bus) {
         BLOCKS.register(bus);

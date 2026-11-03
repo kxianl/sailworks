@@ -79,7 +79,10 @@ public class SailLinkItem extends Item {
             return InteractionResult.sidedSuccess(level.isClientSide);
         }
 
-        if (level.getBlockState(pos).is(SailworksBlocks.SAIL_CONTROLLER.get())) {
+        // Both controller variants accept a sail: the decorative one is a
+        // different block with the same block entity, so this must not test the
+        // powered block's identity alone.
+        if (SailworksBlocks.isController(level.getBlockState(pos))) {
             if (player != null && !level.isClientSide
                     && level.getBlockEntity(pos) instanceof SailControllerBlockEntity controller) {
                 useOnController(level, player, stack, controller);
