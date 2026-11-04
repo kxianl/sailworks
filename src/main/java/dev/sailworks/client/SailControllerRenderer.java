@@ -2,6 +2,7 @@ package dev.sailworks.client;
 
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
+import dev.sailworks.config.SailworksClientConfig;
 import dev.sailworks.content.controller.SailControllerBlock;
 import dev.sailworks.content.controller.SailControllerBlockEntity;
 import dev.sailworks.sail.SailGeometry.SailFrame;
@@ -74,15 +75,20 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static final double ARROW_HEAD_HALF = 0.14;
 
     /**
-     * Blocks of sail per texture repeat. The canvas tile is 32 pixels with a
-     * panel seam every half tile, so two blocks per repeat puts a seam every
-     * block — the panel width a real sail would have — and keeps the weave the
-     * same physical size no matter how large the sail is.
+     * Blocks of sail per texture repeat, from the client config.
+     *
+     * <p>The canvas tile is 32 pixels with a panel seam every half tile, so the
+     * default two blocks per repeat puts a seam every block — the panel width a
+     * real sail would have — and keeps the weave the same physical size no
+     * matter how large the sail is. Players who find the repeat too strong can
+     * change it in the mod options; see {@link SailworksClientConfig}.
      *
      * <p>This relies on the texture wrapping (GL_REPEAT, the default for
      * textures Minecraft loads directly), not on the block atlas.
      */
-    private static final double TEXTURE_BLOCKS = 2.0;
+    private static double textureBlocks() {
+        return SailworksClientConfig.TEXTURE_BLOCKS.get();
+    }
 
     /** Vertex colour that leaves the texture as generated. */
     private static final int UNDYED = 0xFFFFFF;
@@ -109,14 +115,17 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static final int MAX_PATTERNS = 16;
 
     /**
-     * How far the pattern sits outside the cloth face, blocks.
+     * How far the pattern sits outside the cloth face, blocks, from the client
+     * config.
      *
      * <p>The sheet's front face is at {@code thickness}; the pattern needs to
-     * be in front of it or it z-fights the weave. 0.003 is the same lift the
-     * facing arrows use, which is enough at any view distance the sail is
-     * legible from.
+     * be in front of it or it z-fights the weave. The default 0.003 is the same
+     * lift the facing arrows use; raise it in the mod options if a shader pack
+     * makes patterns flicker.
      */
-    private static final double PATTERN_LIFT = 0.003;
+    private static double patternLift() {
+        return SailworksClientConfig.PATTERN_LIFT.get();
+    }
 
     /**
      * Unfurl change that forces a mesh rebuild. The client chaser moves the
@@ -145,9 +154,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      *
      * <p>Thickness is part of the key, not just of the mesh: it is the clearance
      * the routing uses, so changing it in the rigging screen has to rebuild even
-     * while the sail is standing still.
+     * while the sail is standing still. The two edge-bow fractions are part of
+     * the key for the same reason: they are client config values, and a player
+     * editing them in the mod options expects the sail to change without having
+     * to nudge every controller.
      */
-    private record Cached(SailFrame frame, Vec3 origin, float unfurl, float thickness, Mesh mesh) {
+    private record Cached(SailFrame frame, Vec3 origin, float unfurl, float thickness,
+                          double edgeBowFraction, double edgeBowMaxFraction, Mesh mesh) {
     }
 
     /**
@@ -187,9 +200,12 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         // The facing marker belongs to the block, not to the sail: it answers
         // "which way will this rig belly, and which way will it push" before a
         // single anchor is bound, which is exactly when the player is pointing
-        // the controller.
-        drawFacingArrows(buffers.getBuffer(RenderType.entityCutoutNoCull(MARKER)), pose, be,
-                packedLight, packedOverlay);
+        // the controller. It can be switched off in the mod options once the
+        // rig is finished.
+        if (SailworksClientConfig.SHOW_FACING_ARROWS.get()) {
+            drawFacingArrows(buffers.getBuffer(RenderType.entityCutoutNoCull(MARKER)), pose, be,
+                    packedLight, packedOverlay);
+        }
 
         SailFrame frame = be.getSailFrame();
         if (frame == null) {
@@ -327,17 +343,21 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      */
     private Mesh meshFor(SailControllerBlockEntity be, SailFrame frame, Vec3 origin, float unfurl,
                          float thickness) {
+        double bowFraction = SailworksClientConfig.EDGE_BOW_FRACTION.get();
+        double bowMaxFraction = SailworksClientConfig.EDGE_BOW_MAX_FRACTION.get();
         Cached cached = cache.get(be);
         if (cached != null
                 && cached.frame() == frame
                 && cached.origin().equals(origin)
                 && Math.abs(cached.unfurl() - unfurl) < REBUILD_EPSILON
-                && Math.abs(cached.thickness() - thickness) < 1.0e-4f) {
+                && Math.abs(cached.thickness() - thickness) < 1.0e-4f
+                && cached.edgeBowFraction() == bowFraction
+                && cached.edgeBowMaxFraction() == bowMaxFraction) {
             return cached.mesh();
         }
 
-        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness);
-        cache.put(be, new Cached(frame, origin, unfurl, thickness, mesh));
+        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness, bowFraction, bowMaxFraction);
+        cache.put(be, new Cached(frame, origin, unfurl, thickness, bowFraction, bowMaxFraction, mesh));
         return mesh;
     }
 
@@ -456,12 +476,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             }
             // Outward in the plane: the edge crossed with the sheet normal.
             Vec3 normal = edge.cross(frame.normal()).normalize();
-            float u0 = (float) (arc / TEXTURE_BLOCKS);
-            float u1 = (float) ((arc + length) / TEXTURE_BLOCKS);
+            double repeat = textureBlocks();
+            float u0 = (float) (arc / repeat);
+            float u1 = (float) ((arc + length) / repeat);
             arc += length;
             // Across the thickness: the whole edge is 2 * thickness wide, and
             // that is how much of the canvas it should show, no more.
-            float vBack = (float) (2.0 * thickness / TEXTURE_BLOCKS);
+            float vBack = (float) (2.0 * thickness / repeat);
             vertex(consumer, pose, fromCentre.add(frame.normal().scale(thickness)), normal,
                     rgb, light, overlay, new float[]{u0, 0.0f});
             vertex(consumer, pose, toCentre.add(frame.normal().scale(thickness)), normal,
@@ -515,7 +536,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
         Vec3 front = frame.normal();
         Vec3 back = front.scale(-1.0);
-        double bias = thickness + PATTERN_LIFT;
+        double bias = thickness + patternLift();
         int layers = Math.min(patterns.layers().size(), MAX_PATTERNS);
         for (int index = 0; index < layers; index++) {
             BannerPatternLayers.Layer layer = patterns.layers().get(index);
@@ -639,8 +660,9 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
                                Vertex vertex, double offsetBias, Vec3 normal, int rgb, int light, int overlay) {
         Vec3 position = position(frame, origin, vertex, offsetBias);
-        float u = (float) ((vertex.a() - frame.minA()) / TEXTURE_BLOCKS);
-        float v = (float) ((vertex.b() - frame.minB()) / TEXTURE_BLOCKS);
+        double repeat = textureBlocks();
+        float u = (float) ((vertex.a() - frame.minA()) / repeat);
+        float v = (float) ((vertex.b() - frame.minB()) / repeat);
         vertex(consumer, pose, position, normal, rgb, light, overlay, new float[]{u, v});
     }
 

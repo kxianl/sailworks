@@ -1,5 +1,6 @@
 package dev.sailworks;
 
+import dev.sailworks.config.SailworksClientConfig;
 import dev.sailworks.config.SailworksConfig;
 import dev.sailworks.index.SailworksBlockEntities;
 import dev.sailworks.index.SailworksBlocks;
@@ -30,5 +31,8 @@ public final class Sailworks {
         // Server-side gameplay settings. Rendering must never depend on these
         // without a client-side fallback, because SERVER configs are not synced.
         container.registerConfig(ModConfig.Type.SERVER, SailworksConfig.SPEC);
+        // Purely visual settings. Safe to differ per client: the geometry the
+        // server reasons about (area, unfurl) is not affected by any of them.
+        container.registerConfig(ModConfig.Type.CLIENT, SailworksClientConfig.SPEC);
     }
 }

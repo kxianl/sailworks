@@ -203,18 +203,40 @@ public final class SailMesh {
      */
     public static final double EDGE_BOW_FRACTION = 0.35;
 
-    /** Cap on an edge bow as a fraction of that edge's length, dimensionless. */
-    private static final double EDGE_BOW_MAX_FRACTION = 0.15;
+    /**
+     * Cap on an edge bow as a fraction of that edge's length, dimensionless.
+     *
+     * <p>Also a feel number, and the one that matters on small sails: without
+     * it the 0.35 belly fraction would let a two-block foot bow by 0.7 blocks.
+     * The renderer can override both fractions from the client config, which is
+     * why they are parameters of {@link #edgeBow(double, double, double, double)}
+     * rather than read here.
+     */
+    public static final double EDGE_BOW_MAX_FRACTION = 0.15;
 
     /**
-     * Sagitta of the outward bow on one hull edge, blocks.
+     * Sagitta of the outward bow on one hull edge, blocks, at the defaults.
      *
      * @param edgeLength edge length in the sail plane, blocks
      * @param slack      belly depth at the same unfurl, blocks; 0 gives a
      *                   straight edge
      */
     public static double edgeBow(double edgeLength, double slack) {
-        return Math.min(EDGE_BOW_FRACTION * slack, EDGE_BOW_MAX_FRACTION * edgeLength);
+        return edgeBow(edgeLength, slack, EDGE_BOW_FRACTION, EDGE_BOW_MAX_FRACTION);
+    }
+
+    /**
+     * Sagitta of the outward bow on one hull edge, blocks.
+     *
+     * @param edgeLength      edge length in the sail plane, blocks
+     * @param slack           belly depth at the same unfurl, blocks; 0 gives a
+     *                        straight edge
+     * @param slackFraction   sagitta as a fraction of {@code slack}, dimensionless
+     * @param maxLengthFraction cap as a fraction of {@code edgeLength}, dimensionless
+     */
+    public static double edgeBow(double edgeLength, double slack,
+                                 double slackFraction, double maxLengthFraction) {
+        return Math.min(slackFraction * slack, maxLengthFraction * edgeLength);
     }
 
     /**
@@ -288,6 +310,24 @@ public final class SailMesh {
      *                      {@code [MIN_HALF_THICKNESS, MAX_HALF_THICKNESS]}
      */
     public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness) {
+        return build(frame, unfurl, solid, halfThickness, EDGE_BOW_FRACTION, EDGE_BOW_MAX_FRACTION);
+    }
+
+    /**
+     * Builds the mesh with explicit sheet thickness and edge-bow tuning.
+     *
+     * <p>The two bow fractions are how much a free edge curves outward; see
+     * {@link #edgeBow(double, double, double, double)}. They are passed in
+     * rather than read from a config here so this class stays runnable outside
+     * the game (the geometry check builds real meshes) and so the renderer,
+     * which owns the client config, is the only place that knows about it.
+     *
+     * @param halfThickness       half the sheet's thickness, blocks
+     * @param edgeBowSlackFraction sagitta as a fraction of the belly, dimensionless
+     * @param edgeBowMaxFraction  cap as a fraction of the edge length, dimensionless
+     */
+    public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness,
+                             double edgeBowSlackFraction, double edgeBowMaxFraction) {
         double thickness = Mth.clamp(halfThickness, MIN_HALF_THICKNESS, MAX_HALF_THICKNESS);
         List<Point2> hull = frame.hull();
         if (hull.size() < SailGeometry.MIN_ANCHORS) {
@@ -322,7 +362,8 @@ public final class SailMesh {
         double centreB;
         double maxRadius;
         for (int attempt = 0; ; attempt++) {
-            subdivided = subdivide(hull, frame.hullOffsets(), cell, belly, yard);
+            subdivided = subdivide(hull, frame.hullOffsets(), cell, belly, yard,
+                    edgeBowSlackFraction, edgeBowMaxFraction);
             outline = subdivided.points();
             pinned = subdivided.pinned();
             base = subdivided.base();
@@ -495,9 +536,12 @@ public final class SailMesh {
      *
      * @param slack belly depth at this unfurl, blocks; 0 gives straight edges
      * @param yardB b of the yard line (the frame's {@code minB}), blocks
+     * @param slackFraction sagitta as a fraction of {@code slack}, dimensionless
+     * @param maxLengthFraction cap as a fraction of the edge length, dimensionless
      */
     private static Subdivided subdivide(List<Point2> hull, List<Double> hullOffsets, double target,
-                                        double slack, double yardB) {
+                                        double slack, double yardB,
+                                        double slackFraction, double maxLengthFraction) {
         int n = hull.size();
         List<Point2> points = new ArrayList<>();
         List<Boolean> pinned = new ArrayList<>();
@@ -513,7 +557,9 @@ public final class SailMesh {
             double toOffset = hullOffsets.get((i + 1) % n);
             boolean onYard = Math.abs(from.y() - yardB) < 1.0e-9
                     && Math.abs(to.y() - yardB) < 1.0e-9;
-            double bow = onYard || length < 1.0e-12 ? 0.0 : edgeBow(length, slack);
+            double bow = onYard || length < 1.0e-12
+                    ? 0.0
+                    : edgeBow(length, slack, slackFraction, maxLengthFraction);
             // The hull is counter-clockwise, so (dy, -dx) is the outward
             // normal of the edge. A zero-length edge cannot happen in a convex
             // hull, but dividing by it would poison every point on the edge.
