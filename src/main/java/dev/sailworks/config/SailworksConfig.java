@@ -30,6 +30,7 @@ public final class SailworksConfig {
 
     public static final ModConfigSpec.IntValue MAX_ANCHORS;
     public static final ModConfigSpec.IntValue MAX_SPAN;
+    public static final ModConfigSpec.DoubleValue MAX_AREA;
 
     public static final ModConfigSpec.BooleanValue PROBE_LOG_PHYSICS;
 
@@ -91,6 +92,13 @@ public final class SailworksConfig {
                         "24 lets a 16x16 sail hang from a controller in one corner (a diagonal",
                         "of 22.6); 16 only reached about 11x11 from a corner.")
                 .defineInRange("maxSpan", 24, 2, 64);
+        MAX_AREA = builder
+                .comment("Largest sail area one controller may bind, in blocks squared.",
+                        "0 disables the cap. Measured on the convex hull of the anchors and",
+                        "mast heads, which is also the area that scales thrust and stress.",
+                        "An anchor that would push the hull past this is refused at binding",
+                        "time; sails already built stay as they are. 24x24 is 576.")
+                .defineInRange("maxArea", 0.0, 0.0, 100000.0);
         builder.pop();
 
         PROBE_LOG_PHYSICS = builder

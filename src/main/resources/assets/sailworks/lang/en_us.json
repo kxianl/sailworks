@@ -14,6 +14,7 @@
   "sailworks.message.mast_full": "Sail Link: mast heads full (%s/%s), drop one first",
   "sailworks.message.link_bound": "Sail: %s anchors, %s blocks²",
   "sailworks.message.link_skipped": " (%s skipped)",
+  "sailworks.message.link_area": " (%s of them over the maximum sail area)",
   "sailworks.message.link_mast": ", mast heads %s/%s",
   "sailworks.message.status": "Sail: %s anchors, %s blocks²",
   "sailworks.message.unbound": "Sail bindings cleared",

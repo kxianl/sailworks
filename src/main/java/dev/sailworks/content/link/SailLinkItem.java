@@ -118,19 +118,32 @@ public class SailLinkItem extends Item {
 
         int boundMasts = masts.isEmpty() ? controller.getMasts().size() : controller.bindMasts(masts);
         int before = controller.getAnchorCount();
-        int bound = selected.isEmpty() ? before : controller.bindAnchors(selected);
+        int bound = before;
+        int areaSkipped = 0;
+        if (!selected.isEmpty()) {
+            bound = controller.bindAnchors(selected);
+            // Read immediately: the next bind resets it, and it belongs to this
+            // interaction only.
+            areaSkipped = controller.getLastAreaSkipped();
+        }
         int added = bound - before;
         int skipped = selected.size() - added;
         clearSelection(stack);
 
         // One message, not two: the action bar would overwrite the first.
         // Skipped anchors were not anchors in this controller's space, were
-        // further than maxSpan, or were already bound; say so rather than
-        // dropping them silently.
+        // further than maxSpan, were already bound, or would have exceeded
+        // maxArea; say so rather than dropping them silently.
         MutableComponent message = Component.translatable("sailworks.message.link_bound", bound,
                 String.format("%.1f", controller.getSailArea()));
         if (skipped > 0) {
             message.append(Component.translatable("sailworks.message.link_skipped", skipped));
+        }
+        if (areaSkipped > 0) {
+            // The count alone does not say why the bind failed; the server's
+            // maxArea is the one reason the player can act on by picking
+            // anchors closer together.
+            message.append(Component.translatable("sailworks.message.link_area", areaSkipped));
         }
         message.append(Component.translatable("sailworks.message.link_mast", boundMasts,
                 SailControllerBlockEntity.MAST_SLOTS));

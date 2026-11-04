@@ -125,6 +125,16 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     private int anchorCheckCountdown;
 
     /**
+     * Anchors refused by the last {@link #bindAnchors} call because the
+     * resulting hull would be larger than {@code anchors.maxArea}.
+     *
+     * <p>Transient, server-only, and only read immediately after a binding by
+     * the link item so it can say why fewer anchors were bound than selected.
+     * Not saved: it describes an interaction, not the sail.
+     */
+    private int lastAreaSkipped;
+
+    /**
      * Cached {@link SailGeometry#fit} result. {@code null} with
      * {@code frameValid} set means "no sail" (fewer than three anchors, or a
      * degenerate layout), which is a normal state and must not be recomputed
@@ -342,7 +352,8 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     /**
      * Binds anchors the player selected with the sail link, skipping anything
      * that is not a sail anchor in this controller's own block space, is
-     * further away than {@link SailworksConfig#MAX_SPAN}, or is already bound.
+     * further away than {@link SailworksConfig#MAX_SPAN}, is already bound, or
+     * would make the sail larger than {@link SailworksConfig#MAX_AREA}.
      *
      * <p>Server only. Validation deliberately reads
      * {@code this.level.getBlockState}: positions clicked in another level (a
@@ -361,6 +372,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         double maxSpan = SailworksConfig.MAX_SPAN.get();
         double maxSpanSq = maxSpan * maxSpan;
         boolean changed = false;
+        lastAreaSkipped = 0;
 
         for (BlockPos candidate : candidates) {
             if (anchors.size() >= maxAnchors) {
@@ -381,6 +393,14 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             if (distSqr(worldPosition, pos) > maxSpanSq) {
                 continue;
             }
+            // Test the hull with this anchor in place before committing it. The
+            // convex hull only grows when points are added, so once one anchor
+            // is over the cap, every later one is too; stop instead of fitting
+            // the rest.
+            if (exceedsMaxArea(pos)) {
+                lastAreaSkipped++;
+                break;
+            }
             anchors.add(pos);
             changed = true;
         }
@@ -392,6 +412,46 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             sendData();
         }
         return anchors.size();
+    }
+
+    /**
+     * How many anchors the last {@link #bindAnchors} call refused because they
+     * would have made the sail larger than {@link SailworksConfig#MAX_AREA}.
+     *
+     * <p>Server only, valid only immediately after the binding call; the link
+     * item reads it to explain the skipped count.
+     */
+    public int getLastAreaSkipped() {
+        return lastAreaSkipped;
+    }
+
+    /**
+     * Whether the sail would exceed {@code anchors.maxArea} with {@code extra}
+     * bound as well.
+     *
+     * <p>Fits the frame directly instead of going through {@link #getSailFrame()}:
+     * the tentative anchor is not in the list yet, and invalidating the cached
+     * frame for a set that may be rejected would make the renderer rebuild for
+     * nothing. A fit over at most ten points, only on a player interaction, is
+     * cheaper than that churn.
+     */
+    private boolean exceedsMaxArea(BlockPos extra) {
+        double maxArea = SailworksConfig.MAX_AREA.get();
+        if (maxArea <= 0.0) {
+            return false;
+        }
+        Vec3 origin = Vec3.atCenterOf(getFrameOrigin());
+        List<Vec3> offsets = new ArrayList<>(masts.size() + anchors.size() + 1);
+        for (BlockPos mast : masts) {
+            offsets.add(Vec3.atCenterOf(mast).subtract(origin));
+        }
+        for (BlockPos anchor : anchors) {
+            offsets.add(Vec3.atCenterOf(anchor).subtract(origin));
+        }
+        offsets.add(Vec3.atCenterOf(extra).subtract(origin));
+        SailGeometry.SailFrame frame = SailGeometry.fit(axis(), offsets,
+                new SailGeometry.SailOptions(masts.size(), facing(), cloth));
+        return frame != null && frame.area() > maxArea;
     }
 
     /**

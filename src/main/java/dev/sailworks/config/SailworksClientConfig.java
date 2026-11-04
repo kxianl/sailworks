@@ -39,6 +39,29 @@ public final class SailworksClientConfig {
     public static final ModConfigSpec.DoubleValue TEXTURE_BLOCKS;
 
     /**
+     * Longest triangle edge of the cloth mesh, blocks.
+     *
+     * <p>Smaller means a finer grid: the belly deforms more smoothly and the
+     * routing can follow a block more closely, at a cost that grows with the
+     * square of the density. The routing samples the sheet in squares half this
+     * long, so raising it above the shipped 0.5 leaves a gap a one-block
+     * obstacle can hide in — the cloth can cut through that block. Lowering it
+     * is always safe; the vertex budget below is what stops a huge sail from
+     * becoming a lag machine.
+     */
+    public static final ModConfigSpec.DoubleValue MESH_MAX_EDGE;
+
+    /**
+     * Hard vertex budget for one sail's cloth mesh.
+     *
+     * <p>Every vertex is drawn twice (front and back) and once more for the rim,
+     * every frame. When a sail needs more than this, the whole grid is coarsened
+     * evenly rather than dropping rings, so the shape stays predictable. Raise
+     * it together with a lower {@link #MESH_MAX_EDGE} if big sails look faceted.
+     */
+    public static final ModConfigSpec.IntValue MESH_MAX_VERTICES;
+
+    /**
      * How far free sail edges bow outward, as a fraction of belly depth.
      *
      * <p>Unit: sagitta at the middle of an edge, divided by the cloth's belly
@@ -82,6 +105,19 @@ public final class SailworksClientConfig {
                         "every block. Lower = denser weave, higher = larger weave.",
                         "Does not change the mesh.")
                 .defineInRange("textureBlocks", 2.0, 0.5, 8.0);
+        MESH_MAX_EDGE = builder
+                .comment("Longest triangle edge of the cloth mesh, in blocks.",
+                        "0.5 is the shipped value and the safest: the routing samples",
+                        "in half-edge squares, so values above 0.5 can let the cloth cut",
+                        "through a one-block obstacle. Lower = smoother belly, more cost.")
+                .defineInRange("meshMaxEdge", 0.5, 0.125, 1.0);
+        MESH_MAX_VERTICES = builder
+                .comment("Hard vertex budget per sail.",
+                        "Big sails coarsen evenly once they would exceed it. Raise this",
+                        "together with a lower meshMaxEdge if large sails look faceted;",
+                        "every vertex is submitted three times per frame (two faces",
+                        "and the rim), so the cost is real.")
+                .defineInRange("meshMaxVertices", 6000, 500, 30000);
         builder.pop();
 
         builder.comment("Slack cloth shape").push("cloth");

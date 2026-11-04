@@ -115,6 +115,7 @@ public final class GeometryCheck {
         check("triangle hull keeps three points", hull.size() == 3, hull.size());
 
         checkMesh(horizontal);
+        checkDetail();
         checkRouting(horizontal);
         checkEdgeBow();
         checkOffPlaneAnchor();
@@ -140,6 +141,57 @@ public final class GeometryCheck {
      * the anchor hull, because slack cloth bows its free edges outward (see
      * {@link #checkEdgeBow}); a taut sail still makes the two identical.
      */
+    /**
+     * The two client-config mesh knobs really change the mesh.
+     *
+     * <p>A finer edge must buy more vertices, a coarser one must stay inside
+     * its vertex budget, and both must keep every triangle near the requested
+     * size (the grid diagonal is the bound, as in {@link #checkMesh}). This is
+     * the only part of the config that reaches the geometry code, so it is the
+     * one worth pinning down outside the game.
+     */
+    private static void checkDetail() {
+        SailFrame frame = SailGeometry.fit(new Vec3(1, 0, 0), List.of(
+                new Vec3(-5, 0, 0), new Vec3(5, 0, 0),
+                new Vec3(-5, -10, 0), new Vec3(5, -10, 0)));
+        if (frame == null) {
+            check("detail: frame available", false, null);
+            return;
+        }
+
+        Mesh coarse = SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR, SailMesh.HALF_THICKNESS,
+                new SailMesh.Detail(1.0, 6000), 0.0, 0.0);
+        Mesh fine = SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR, SailMesh.HALF_THICKNESS,
+                new SailMesh.Detail(0.25, 30000), 0.0, 0.0);
+        Mesh shipped = SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR);
+
+        check("detail: coarse respects its vertex budget", coarse.vertices().size() <= 6000,
+                coarse.vertices().size());
+        check("detail: fine respects its vertex budget", fine.vertices().size() <= 30000,
+                fine.vertices().size());
+        check("detail: a finer edge buys vertices",
+                fine.vertices().size() > shipped.vertices().size()
+                        && shipped.vertices().size() > coarse.vertices().size(),
+                fine.vertices().size() + " / " + shipped.vertices().size() + " / "
+                        + coarse.vertices().size());
+        check("detail: coarse edges stay near 1.0 block", longestEdge(coarse) <= 2.0,
+                longestEdge(coarse));
+        check("detail: fine edges stay near 0.25 block", longestEdge(fine) <= 0.5,
+                longestEdge(fine));
+    }
+
+    private static double longestEdge(Mesh mesh) {
+        double longest = 0.0;
+        for (Triangle triangle : mesh.triangles()) {
+            Vertex v0 = mesh.vertices().get(triangle.i0());
+            Vertex v1 = mesh.vertices().get(triangle.i1());
+            Vertex v2 = mesh.vertices().get(triangle.i2());
+            longest = Math.max(longest,
+                    Math.max(distance(v0, v1), Math.max(distance(v1, v2), distance(v2, v0))));
+        }
+        return longest;
+    }
+
     private static void checkMesh(SailFrame frame) {
         if (frame == null) {
             check("mesh: frame available", false, null);

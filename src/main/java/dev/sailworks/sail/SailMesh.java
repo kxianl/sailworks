@@ -23,20 +23,20 @@ import java.util.List;
  * large triangle that is slightly non-planar (because the cloth bellies, or
  * because routing pushes a corner off the plane) tears away from its
  * neighbours and leaves a visible hole. This mesh subdivides the outline and
- * the radius so that no triangle edge is longer than {@link #MAX_EDGE}: the
- * surface then deforms smoothly, and a single vertex moving cannot open a
- * large gap.
+ * the radius so that no triangle edge is longer than the requested edge length
+ * ({@link #MAX_EDGE} by default): the surface then deforms smoothly, and a
+ * single vertex moving cannot open a large gap.
  *
  * <p>Build order, which is also the physical story of the cloth:
  * <ol>
  *   <li>outline: the convex hull of the anchors, every edge split into
- *       segments no longer than {@link #MAX_EDGE}, carrying each corner's
+ *       segments no longer than the requested edge length, carrying each corner's
  *       distance from the sail plane so the corner can reach its block even
  *       when the anchors are not coplanar. A free edge bows outward by the
  *       slack (see {@link #EDGE_BOW_FRACTION}), except the yard edge, which
  *       is laced to the spar and must stay straight;</li>
  *   <li>rings: straight lines from the sheet centre to each outline point,
- *       spaced no further than {@link #MAX_EDGE} apart radially;</li>
+ *       spaced no further than the requested edge length apart radially;</li>
  *   <li>billow: a membrane profile that is zero on the outline and largest at
  *       the centre, so the edge stays pinned to the anchors;</li>
  *   <li>routing: any cloth vertex that lands inside a solid block is pushed
@@ -288,6 +288,30 @@ public final class SailMesh {
     }
 
     /**
+     * How finely to cut the sheet.
+     *
+     * <p>Both values come from the client config (a player can trade detail for
+     * frame rate), which is why they are passed in rather than read here: this
+     * class has to stay runnable outside the game for the geometry check.
+     *
+     * @param maxEdge     longest triangle edge, blocks; smaller = finer mesh.
+     *                    The routing needs this to be at most a block, otherwise
+     *                    a block-sized obstacle can hide between two vertices.
+     * @param maxVertices hard vertex budget for the whole sheet. The grid
+     *                    coarsens evenly once rings * spokes would exceed it.
+     */
+    public record Detail(double maxEdge, int maxVertices) {
+
+        public static final Detail DEFAULT = new Detail(MAX_EDGE, MAX_VERTICES);
+
+        /** Config values are clamped here so a hand-edited file cannot hang the loop. */
+        public Detail {
+            maxEdge = Mth.clamp(maxEdge, 0.125, 2.0);
+            maxVertices = Mth.clamp(maxVertices, 200, 40000);
+        }
+    }
+
+    /**
      * Builds the mesh for one frame at one unfurl value.
      *
      * @param frame  the fitted sail; its hull is the cloth outline
@@ -328,6 +352,22 @@ public final class SailMesh {
      */
     public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness,
                              double edgeBowSlackFraction, double edgeBowMaxFraction) {
+        return build(frame, unfurl, solid, halfThickness, Detail.DEFAULT,
+                edgeBowSlackFraction, edgeBowMaxFraction);
+    }
+
+    /**
+     * Builds the mesh with explicit density as well.
+     *
+     * <p>The ring and spoke caps scale with {@code detail.maxEdge()}: they exist
+     * as a safety stop for the subdivision loop, and leaving them fixed would
+     * make anything below the default edge length silently stop getting finer.
+     * The vertex budget remains the real limit.
+     *
+     * @param detail mesh density; see {@link Detail}
+     */
+    public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness,
+                             Detail detail, double edgeBowSlackFraction, double edgeBowMaxFraction) {
         double thickness = Mth.clamp(halfThickness, MIN_HALF_THICKNESS, MAX_HALF_THICKNESS);
         List<Point2> hull = frame.hull();
         if (hull.size() < SailGeometry.MIN_ANCHORS) {
@@ -351,7 +391,15 @@ public final class SailMesh {
         double yard = frame.minB();
         double belly = frame.bulge() * unfurl;
 
-        double cell = Math.max(MAX_EDGE, perimeter / MAX_SPOKES);
+        // Caps for the subdivision loop. They grow with a finer requested edge
+        // so the setting is not silently cancelled by the old fixed limits; the
+        // vertex budget still bounds the result.
+        double edge = detail.maxEdge();
+        double finer = Math.max(1.0, MAX_EDGE / edge);
+        int ringCap = (int) Math.ceil(MAX_RINGS * finer);
+        int spokeCap = (int) Math.ceil(MAX_SPOKES * finer);
+
+        double cell = Math.max(edge, perimeter / spokeCap);
         Subdivided subdivided;
         List<Point2> outline;
         boolean[] pinned;
@@ -391,9 +439,9 @@ public final class SailMesh {
             // the rings after this loop, as the old code did, is what left a
             // large sail with fine spokes and long radial steps — vertices
             // skipped along the radius while the outline stayed dense.
-            if (((rings + 1) * spokes <= MAX_VERTICES
-                    && rings <= MAX_RINGS
-                    && spokes <= MAX_SPOKES)
+            if (((rings + 1) * spokes <= detail.maxVertices()
+                    && rings <= ringCap
+                    && spokes <= spokeCap)
                     || attempt >= 64) {
                 break;
             }
@@ -401,14 +449,14 @@ public final class SailMesh {
         }
         // Only reachable if the loop hit its iteration cap; with the 1.1 growth
         // it cannot be, but an unbounded array is not worth the risk.
-        rings = Math.min(rings, MAX_RINGS);
+        rings = Math.min(rings, ringCap);
         Point2 centre = new Point2(centreA, centreB);
         // The grid never comes out exactly square — the last segment of an
         // edge and the outer ring are shorter than `cell` — so the clearance
         // probe follows the spacing that was actually used. With a fixed probe
         // a block could still hide between two far-apart vertices on a big
         // sail, which is exactly the case this pass exists to catch.
-        double probe = Math.max(MIN_PROBE,
+        double probe = Math.max(Math.min(MIN_PROBE, edge * 0.5),
                 0.5 * Math.max(Math.max(perimeter / spokes, maxRadius / rings), cell));
 
         int rows = rings + 1;

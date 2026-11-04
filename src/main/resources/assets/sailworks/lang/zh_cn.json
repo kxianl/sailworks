@@ -14,6 +14,7 @@
   "sailworks.message.mast_full": "帆索链接器：桅杆已满（%s/%s），先取消一个",
   "sailworks.message.link_bound": "风帆：%s 个支点，%s 格²",
   "sailworks.message.link_skipped": "（跳过 %s 个）",
+  "sailworks.message.link_area": "（其中 %s 个超出最大帆面积）",
   "sailworks.message.link_mast": "，桅杆 %s/%s",
   "sailworks.message.status": "风帆：%s 个支点，%s 格²",
   "sailworks.message.unbound": "已清除风帆绑定",

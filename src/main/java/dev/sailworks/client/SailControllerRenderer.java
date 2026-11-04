@@ -154,13 +154,14 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      *
      * <p>Thickness is part of the key, not just of the mesh: it is the clearance
      * the routing uses, so changing it in the rigging screen has to rebuild even
-     * while the sail is standing still. The two edge-bow fractions are part of
-     * the key for the same reason: they are client config values, and a player
-     * editing them in the mod options expects the sail to change without having
-     * to nudge every controller.
+     * while the sail is standing still. The mesh detail and the two edge-bow
+     * fractions are part of the key for the same reason: they are client config
+     * values, and a player editing them in the mod options expects the sail to
+     * change without having to nudge every controller.
      */
     private record Cached(SailFrame frame, Vec3 origin, float unfurl, float thickness,
-                          double edgeBowFraction, double edgeBowMaxFraction, Mesh mesh) {
+                          SailMesh.Detail detail, double edgeBowFraction, double edgeBowMaxFraction,
+                          Mesh mesh) {
     }
 
     /**
@@ -345,19 +346,25 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
                          float thickness) {
         double bowFraction = SailworksClientConfig.EDGE_BOW_FRACTION.get();
         double bowMaxFraction = SailworksClientConfig.EDGE_BOW_MAX_FRACTION.get();
+        SailMesh.Detail detail = new SailMesh.Detail(
+                SailworksClientConfig.MESH_MAX_EDGE.get(),
+                SailworksClientConfig.MESH_MAX_VERTICES.get());
         Cached cached = cache.get(be);
         if (cached != null
                 && cached.frame() == frame
                 && cached.origin().equals(origin)
                 && Math.abs(cached.unfurl() - unfurl) < REBUILD_EPSILON
                 && Math.abs(cached.thickness() - thickness) < 1.0e-4f
+                && cached.detail().equals(detail)
                 && cached.edgeBowFraction() == bowFraction
                 && cached.edgeBowMaxFraction() == bowMaxFraction) {
             return cached.mesh();
         }
 
-        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness, bowFraction, bowMaxFraction);
-        cache.put(be, new Cached(frame, origin, unfurl, thickness, bowFraction, bowMaxFraction, mesh));
+        Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness, detail,
+                bowFraction, bowMaxFraction);
+        cache.put(be, new Cached(frame, origin, unfurl, thickness, detail,
+                bowFraction, bowMaxFraction, mesh));
         return mesh;
     }
 
