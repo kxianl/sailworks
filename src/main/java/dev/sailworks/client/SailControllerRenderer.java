@@ -233,6 +233,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         // the sheet, not to the rigging.
         drawPatterns(buffers, pose, frame, origin, mesh, thickness, be.getBannerPatterns(),
                 packedLight, packedOverlay);
+        // Re-fetch the cloth consumer: asking the buffer source for the banner
+        // atlas ended the cloth buffer (a BufferSource finishes whatever buffer
+        // is building as soon as the render type changes), so the consumer from
+        // above is dead. Writing the yard into it throws "Not building!" and
+        // takes the whole client down. This only happens once a patterned
+        // banner is stamped on the sail, which is why a bare cloth never hit it.
+        consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
         // The yard is a spar, not cloth: it keeps the plain texture.
         drawYard(consumer, pose, frame, origin, packedLight, packedOverlay);
     }
@@ -528,6 +535,11 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * <p>Cutout, not translucent: pattern textures are hard masks, and a
      * depth-writing pass cannot be hidden by the cloth if the two render types
      * are flushed in the other order.
+     *
+     * <p>Side effect callers must know about: requesting the banner atlas ends
+     * whatever buffer the shared {@link MultiBufferSource} was building. Any
+     * cloth consumer obtained before this call is dead afterwards and has to be
+     * fetched again, or the next write throws {@code Not building!}.
      */
     private static void drawPatterns(MultiBufferSource buffers, PoseStack.Pose pose, SailFrame frame,
                                      Vec3 origin, Mesh mesh, float thickness, BannerPatternLayers patterns,
