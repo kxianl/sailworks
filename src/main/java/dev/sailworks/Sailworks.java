@@ -1,5 +1,6 @@
 package dev.sailworks;
 
+import dev.sailworks.client.ClientSetup;
 import dev.sailworks.config.SailworksClientConfig;
 import dev.sailworks.config.SailworksConfig;
 import dev.sailworks.index.SailworksBlockEntities;
@@ -7,10 +8,12 @@ import dev.sailworks.index.SailworksBlocks;
 import dev.sailworks.index.SailworksCreativeTabs;
 import dev.sailworks.index.SailworksItems;
 import dev.sailworks.index.SailworksStress;
+import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
+import net.neoforged.fml.loading.FMLEnvironment;
 
 /**
  * Entry point. Keep this class free of feature logic: registration lives in
@@ -33,6 +36,15 @@ public final class Sailworks {
         container.registerConfig(ModConfig.Type.SERVER, SailworksConfig.SPEC);
         // Purely visual settings. Safe to differ per client: the geometry the
         // server reasons about (area, unfurl) is not affected by any of them.
-        container.registerConfig(ModConfig.Type.CLIENT, SailworksClientConfig.SPEC);
+        // Registered only on the physical client so a dedicated server never
+        // loads the renderer's config class at all.
+        //
+        // NeoForge does not build a config screen by itself: without the
+        // extension point the "Config" button in the mod list opens nothing,
+        // which is why the files existed but could not be edited in game.
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            container.registerConfig(ModConfig.Type.CLIENT, SailworksClientConfig.SPEC);
+            ClientSetup.registerConfigScreen(container);
+        }
     }
 }

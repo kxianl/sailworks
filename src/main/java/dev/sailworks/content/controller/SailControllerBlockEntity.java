@@ -125,14 +125,13 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     private int anchorCheckCountdown;
 
     /**
-     * Anchors refused by the last {@link #bindAnchors} call because the
-     * resulting hull would be larger than {@code anchors.maxArea}.
+     * Why the last {@link #bindAnchors} call refused anchors.
      *
      * <p>Transient, server-only, and only read immediately after a binding by
      * the link item so it can say why fewer anchors were bound than selected.
      * Not saved: it describes an interaction, not the sail.
      */
-    private int lastAreaSkipped;
+    private BindReport lastBindReport = BindReport.EMPTY;
 
     /**
      * Cached {@link SailGeometry#fit} result. {@code null} with
@@ -372,14 +371,21 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         double maxSpan = SailworksConfig.MAX_SPAN.get();
         double maxSpanSq = maxSpan * maxSpan;
         boolean changed = false;
-        lastAreaSkipped = 0;
+        int notAnchor = 0;
+        int duplicate = 0;
+        int far = 0;
+        int area = 0;
+        int full = 0;
 
-        for (BlockPos candidate : candidates) {
+        for (int index = 0; index < candidates.size(); index++) {
             if (anchors.size() >= maxAnchors) {
+                // Everything left is unprocessable for the same reason.
+                full += candidates.size() - index;
                 break;
             }
-            BlockPos pos = candidate.immutable();
+            BlockPos pos = candidates.get(index).immutable();
             if (anchors.contains(pos)) {
+                duplicate++;
                 continue;
             }
             // A level that cannot see its chunks reports air everywhere; Sable
@@ -388,9 +394,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             // this level admits it has nothing loaded there, fall back to the
             // distance check alone instead of rejecting a good binding.
             if (!level.getBlockState(pos).is(SailworksBlocks.SAIL_ANCHOR.get()) && level.isLoaded(pos)) {
+                notAnchor++;
                 continue;
             }
             if (distSqr(worldPosition, pos) > maxSpanSq) {
+                far++;
                 continue;
             }
             // Test the hull with this anchor in place before committing it. The
@@ -398,12 +406,13 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
             // is over the cap, every later one is too; stop instead of fitting
             // the rest.
             if (exceedsMaxArea(pos)) {
-                lastAreaSkipped++;
+                area += candidates.size() - index;
                 break;
             }
             anchors.add(pos);
             changed = true;
         }
+        lastBindReport = new BindReport(notAnchor, duplicate, far, area, full);
 
         if (changed) {
             invalidateFrame();
@@ -415,14 +424,27 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
-     * How many anchors the last {@link #bindAnchors} call refused because they
-     * would have made the sail larger than {@link SailworksConfig#MAX_AREA}.
+     * Why the last {@link #bindAnchors} call kept fewer anchors than it was
+     * given, one count per reason.
      *
-     * <p>Server only, valid only immediately after the binding call; the link
-     * item reads it to explain the skipped count.
+     * <p>Server only and valid only immediately after the binding call: the
+     * link item reads it to turn "3 skipped" into something the player can act
+     * on. The counts always add up to the number of candidates that were not
+     * bound, including the ones the loop never reached after hitting a cap.
      */
-    public int getLastAreaSkipped() {
-        return lastAreaSkipped;
+    public BindReport getLastBindReport() {
+        return lastBindReport;
+    }
+
+    /** One count per binding-refusal reason; see {@link #getLastBindReport()}. */
+    public record BindReport(int notAnchor, int duplicate, int far, int area, int full) {
+
+        public static final BindReport EMPTY = new BindReport(0, 0, 0, 0, 0);
+
+        /** Total anchors from the selection that were not bound. */
+        public int skipped() {
+            return notAnchor + duplicate + far + area + full;
+        }
     }
 
     /**

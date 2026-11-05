@@ -119,37 +119,48 @@ public class SailLinkItem extends Item {
         int boundMasts = masts.isEmpty() ? controller.getMasts().size() : controller.bindMasts(masts);
         int before = controller.getAnchorCount();
         int bound = before;
-        int areaSkipped = 0;
+        SailControllerBlockEntity.BindReport report = SailControllerBlockEntity.BindReport.EMPTY;
         if (!selected.isEmpty()) {
             bound = controller.bindAnchors(selected);
-            // Read immediately: the next bind resets it, and it belongs to this
-            // interaction only.
-            areaSkipped = controller.getLastAreaSkipped();
+            // Read immediately: the next bind overwrites it, and it belongs to
+            // this interaction only.
+            report = controller.getLastBindReport();
         }
-        int added = bound - before;
-        int skipped = selected.size() - added;
         clearSelection(stack);
 
         // One message, not two: the action bar would overwrite the first.
-        // Skipped anchors were not anchors in this controller's space, were
-        // further than maxSpan, were already bound, or would have exceeded
-        // maxArea; say so rather than dropping them silently.
+        // Every skipped anchor has a reason, and the reason is what tells the
+        // player what to do next (move closer, drop a duplicate, split the sail,
+        // or that the controller is already full). Say all of them rather than
+        // dropping the selection silently.
         MutableComponent message = Component.translatable("sailworks.message.link_bound", bound,
                 String.format("%.1f", controller.getSailArea()));
-        if (skipped > 0) {
-            message.append(Component.translatable("sailworks.message.link_skipped", skipped));
-        }
-        if (areaSkipped > 0) {
-            // The count alone does not say why the bind failed; the server's
-            // maxArea is the one reason the player can act on by picking
-            // anchors closer together.
-            message.append(Component.translatable("sailworks.message.link_area", areaSkipped));
+        if (report.skipped() > 0) {
+            message.append(Component.translatable("sailworks.message.link_skipped", report.skipped()));
+            appendReason(message, "sailworks.message.skip_not_anchor", report.notAnchor());
+            appendReason(message, "sailworks.message.skip_duplicate", report.duplicate());
+            appendReason(message, "sailworks.message.skip_far", report.far());
+            appendReason(message, "sailworks.message.skip_area", report.area());
+            appendReason(message, "sailworks.message.skip_full", report.full());
         }
         message.append(Component.translatable("sailworks.message.link_mast", boundMasts,
                 SailControllerBlockEntity.MAST_SLOTS));
         player.displayClientMessage(message, true);
         level.playSound(null, controller.getBlockPos(), SoundEvents.ITEM_FRAME_ADD_ITEM,
                 SoundSource.PLAYERS, 0.7f, 1.0f);
+    }
+
+    /**
+     * Appends one skip reason, but only when it happened.
+     *
+     * <p>Each reason is its own parenthetical rather than one joined sentence:
+     * the separators and word order differ per language, and a component per
+     * reason keeps every language in charge of its own punctuation.
+     */
+    private static void appendReason(MutableComponent message, String key, int count) {
+        if (count > 0) {
+            message.append(Component.translatable(key, count));
+        }
     }
 
     /** Toggles one anchor in the selection, resetting it if it came from another level. */
