@@ -97,6 +97,12 @@ processResources {
     filesMatching('META-INF/neoforge.mods.toml') {
         expand props
     }
+    // Ship the licence inside the jar as well as in the repository. A jar
+    // copied out of a modpack is often the only copy of the mod a player has,
+    // and MIT requires the notice to travel with it.
+    from('LICENSE') {
+        into 'META-INF'
+    }
 }
 
 // Developer helper: the geometry check (scripts/geometry-check) needs the same
