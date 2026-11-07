@@ -11,6 +11,8 @@ import dev.sailworks.sail.SailMesh.Mesh;
 import dev.sailworks.sail.SailMesh.SolidQuery;
 import dev.sailworks.sail.SailMesh.Triangle;
 import dev.sailworks.sail.SailMesh.Vertex;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.Sheets;
@@ -135,6 +137,38 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static final float REBUILD_EPSILON = 0.01f;
 
     /**
+     * Distance past which banner patterns are skipped, blocks.
+     *
+     * <p>Every pattern layer redraws the whole cloth mesh once per face, so a
+     * sail carrying {@code n} layers costs {@code 2n + 1} times a bare one.
+     * That is by far the largest per-sail multiplier in the renderer, and past
+     * this distance the pattern is only a few pixels across, so dropping it
+     * costs nothing visible. The cloth, its dye and the spar still draw.
+     */
+    private static final double PATTERN_DISTANCE = 64.0;
+
+    /**
+     * Mesh level-of-detail bands, blocks from the camera.
+     *
+     * <p>The cloth is submitted by hand every frame, so its cost is roughly
+     * "vertices x sails". A harbour full of rigs does not need each distant
+     * sail meshed at half-block resolution, so the vertex budget is halved at
+     * each band while the maximum edge is allowed to grow. Level 0 is the
+     * configured detail.
+     */
+    private static final double LOD_DISTANCE_1 = 28.0;
+    private static final double LOD_DISTANCE_2 = 56.0;
+    private static final double LOD_DISTANCE_3 = 112.0;
+
+    /**
+     * Extra distance a camera has to cross before the level changes, blocks.
+     *
+     * <p>Without it, a camera hovering exactly on a threshold would rebuild
+     * the mesh every frame as the distance wobbles either side of it.
+     */
+    private static final double LOD_HYSTERESIS = 4.0;
+
+    /**
      * Mesh cache, one entry per controller.
      *
      * <p>A block entity renderer is a singleton shared by every controller in
@@ -160,8 +194,8 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * change without having to nudge every controller.
      */
     private record Cached(SailFrame frame, Vec3 origin, float unfurl, float thickness,
-                          SailMesh.Detail detail, double edgeBowFraction, double edgeBowMaxFraction,
-                          Mesh mesh) {
+                          int lod, SailMesh.Detail detail, double edgeBowFraction,
+                          double edgeBowMaxFraction, Mesh mesh) {
     }
 
     /**
@@ -194,6 +228,22 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         return box.inflate(margin);
     }
 
+    /**
+     * Vanilla culls block entity renderers beyond 64 blocks from the camera.
+     *
+     * <p>The controller is one block, but the cloth can span the whole binding
+     * range around it, so a sail whose controller is seventy blocks away can
+     * still be a large object on screen. At the default radius the sail popped
+     * out long before the terrain did. Return the largest chunk view distance
+     * (32 chunks) so the normal chunk/render-distance culling is the only
+     * distance limit; sails behind the camera are still culled by
+     * {@link #getRenderBoundingBox}.
+     */
+    @Override
+    public int getViewDistance() {
+        return 32 * 16;
+    }
+
     @Override
     public void render(SailControllerBlockEntity be, float partialTick, PoseStack poseStack,
                        MultiBufferSource buffers, int packedLight, int packedOverlay) {
@@ -216,7 +266,8 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         Vec3 origin = frameOriginLocal(be);
         float unfurl = be.getClientUnfurl(partialTick);
         float thickness = be.getHalfThickness();
-        Mesh mesh = meshFor(be, frame, origin, unfurl, thickness);
+        double distance = cameraDistance(be);
+        Mesh mesh = meshFor(be, frame, origin, unfurl, thickness, distance);
 
         VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
 
@@ -230,18 +281,29 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
         drawSheet(consumer, pose, frame, origin, mesh, thickness, rgb, packedLight, packedOverlay);
         // Patterns sit on top of the cloth but under the spar: they belong to
-        // the sheet, not to the rigging.
-        drawPatterns(buffers, pose, frame, origin, mesh, thickness, be.getBannerPatterns(),
-                packedLight, packedOverlay);
-        // Re-fetch the cloth consumer: asking the buffer source for the banner
-        // atlas ended the cloth buffer (a BufferSource finishes whatever buffer
-        // is building as soon as the render type changes), so the consumer from
-        // above is dead. Writing the yard into it throws "Not building!" and
-        // takes the whole client down. This only happens once a patterned
-        // banner is stamped on the sail, which is why a bare cloth never hit it.
-        consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
-        // The yard is a spar, not cloth: it keeps the plain texture.
-        drawYard(consumer, pose, frame, origin, packedLight, packedOverlay);
+        // the sheet, not to the rigging. They are the most expensive part of
+        // the sail, so they are not drawn once they would be a few pixels.
+        if (distance <= PATTERN_DISTANCE) {
+            drawPatterns(buffers, pose, frame, origin, mesh, thickness, be.getBannerPatterns(),
+                    packedLight, packedOverlay);
+            // Re-fetch the cloth consumer: asking the buffer source for the
+            // banner atlas ended the cloth buffer (a BufferSource finishes
+            // whatever buffer is building as soon as the render type changes),
+            // so the consumer from above is dead. Writing the yard into it
+            // throws "Not building!" and takes the whole client down. This
+            // only happens once a patterned banner is stamped on the sail,
+            // which is why a bare cloth never hit it.
+            consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
+        }
+        // A spar only exists when both mast heads are bound. Without them the
+        // fitted frame still has a top edge, but that edge is the outline the
+        // cloth was fitted to, not a block the player placed; a decorative
+        // controller never needs mast heads, and drawing a rod for it invented
+        // a piece of rigging that is not in the world.
+        if (be.getMasts().size() >= SailControllerBlockEntity.MAST_SLOTS) {
+            // The yard is a spar, not cloth: it keeps the plain texture.
+            drawYard(consumer, pose, frame, origin, packedLight, packedOverlay);
+        }
     }
 
     // ------------------------------------------------------------------
@@ -330,7 +392,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      */
     private static void markerVertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 position, Vec3 normal,
                                      int light, int overlay) {
-        vertex(consumer, pose, position, normal, UNDYED, light, overlay, new float[]{0.5f, 0.5f});
+        vertex(consumer, pose, position, normal, UNDYED, light, overlay, 0.5f, 0.5f);
     }
 
     // ------------------------------------------------------------------
@@ -346,22 +408,22 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     }
 
     /**
-     * Returns the cached mesh, rebuilding it when the sail, the origin or the
-     * unfurl value has moved far enough to matter.
+     * Returns the cached mesh, rebuilding it when the sail, the origin, the
+     * unfurl value or the distance band has moved far enough to matter.
      */
     private Mesh meshFor(SailControllerBlockEntity be, SailFrame frame, Vec3 origin, float unfurl,
-                         float thickness) {
+                         float thickness, double distance) {
         double bowFraction = SailworksClientConfig.EDGE_BOW_FRACTION.get();
         double bowMaxFraction = SailworksClientConfig.EDGE_BOW_MAX_FRACTION.get();
-        SailMesh.Detail detail = new SailMesh.Detail(
-                SailworksClientConfig.MESH_MAX_EDGE.get(),
-                SailworksClientConfig.MESH_MAX_VERTICES.get());
         Cached cached = cache.get(be);
+        int lod = lodFor(distance, cached == null ? 0 : cached.lod());
+        SailMesh.Detail detail = detailFor(lod);
         if (cached != null
                 && cached.frame() == frame
                 && cached.origin().equals(origin)
                 && Math.abs(cached.unfurl() - unfurl) < REBUILD_EPSILON
                 && Math.abs(cached.thickness() - thickness) < 1.0e-4f
+                && cached.lod() == lod
                 && cached.detail().equals(detail)
                 && cached.edgeBowFraction() == bowFraction
                 && cached.edgeBowMaxFraction() == bowMaxFraction) {
@@ -370,9 +432,79 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
         Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness, detail,
                 bowFraction, bowMaxFraction);
-        cache.put(be, new Cached(frame, origin, unfurl, thickness, detail,
+        cache.put(be, new Cached(frame, origin, unfurl, thickness, lod, detail,
                 bowFraction, bowMaxFraction, mesh));
         return mesh;
+    }
+
+    /**
+     * Camera distance to the controller, blocks.
+     *
+     * <p>Used for the two distance trades (level of detail and pattern
+     * skipping). The controller always sits inside the rig, so this is a
+     * close-enough proxy for how large the sail is on screen.
+     *
+     * <p>This is the same camera position vanilla passes to {@code
+     * shouldRender}, so if Sable remaps it for a sub-level the distance stays
+     * consistent with the culling the dispatcher already does; no separate
+     * sub-level transform is applied here.
+     */
+    private static double cameraDistance(SailControllerBlockEntity be) {
+        Camera camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+        return camera.getPosition().distanceTo(Vec3.atCenterOf(be.getBlockPos()));
+    }
+
+    /**
+     * The detail level for a distance, keeping the current one until the
+     * camera is clear of its band by {@link #LOD_HYSTERESIS}.
+     */
+    private static int lodFor(double distance, int current) {
+        return switch (current) {
+            case 0 -> distance > LOD_DISTANCE_1 + LOD_HYSTERESIS
+                    ? (distance > LOD_DISTANCE_2 + LOD_HYSTERESIS
+                            ? (distance > LOD_DISTANCE_3 + LOD_HYSTERESIS ? 3 : 2)
+                            : 1)
+                    : 0;
+            case 1 -> distance < LOD_DISTANCE_1 - LOD_HYSTERESIS ? 0
+                    : distance > LOD_DISTANCE_2 + LOD_HYSTERESIS
+                            ? (distance > LOD_DISTANCE_3 + LOD_HYSTERESIS ? 3 : 2)
+                            : 1;
+            case 2 -> distance < LOD_DISTANCE_2 - LOD_HYSTERESIS
+                    ? (distance < LOD_DISTANCE_1 - LOD_HYSTERESIS ? 0 : 1)
+                    : distance > LOD_DISTANCE_3 + LOD_HYSTERESIS ? 3 : 2;
+            default -> distance < LOD_DISTANCE_3 - LOD_HYSTERESIS
+                    ? (distance < LOD_DISTANCE_2 - LOD_HYSTERESIS
+                            ? (distance < LOD_DISTANCE_1 - LOD_HYSTERESIS ? 0 : 1)
+                            : 2)
+                    : 3;
+        };
+    }
+
+    /**
+     * The mesh budget for a detail level: each band halves the vertex count
+     * and coarsens the edge, so a distant sail costs a fraction of a near one.
+     * {@link SailMesh.Detail} clamps both values.
+     */
+    private static SailMesh.Detail detailFor(int lod) {
+        double edge = SailworksClientConfig.MESH_MAX_EDGE.get();
+        int budget = SailworksClientConfig.MESH_MAX_VERTICES.get();
+        switch (lod) {
+            case 1 -> {
+                edge *= 1.5;
+                budget = Math.max(200, budget / 2);
+            }
+            case 2 -> {
+                edge *= 2.0;
+                budget = Math.max(200, budget / 4);
+            }
+            case 3 -> {
+                edge *= 4.0;
+                budget = Math.max(200, budget / 8);
+            }
+            default -> {
+            }
+        }
+        return new SailMesh.Detail(edge, budget);
     }
 
     /**
@@ -451,10 +583,10 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         Vertex v0 = vertices.get(triangle.i0());
         Vertex v1 = vertices.get(triangle.i1());
         Vertex v2 = vertices.get(triangle.i2());
-        vertex(consumer, pose, frame, origin, v0, offsetBias, normal, rgb, light, overlay);
-        vertex(consumer, pose, frame, origin, v1, offsetBias, normal, rgb, light, overlay);
-        vertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
-        vertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
+        clothVertex(consumer, pose, frame, origin, v0, offsetBias, normal, rgb, light, overlay);
+        clothVertex(consumer, pose, frame, origin, v1, offsetBias, normal, rgb, light, overlay);
+        clothVertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
+        clothVertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
     }
 
     /**
@@ -498,13 +630,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             // that is how much of the canvas it should show, no more.
             float vBack = (float) (2.0 * thickness / repeat);
             vertex(consumer, pose, fromCentre.add(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, new float[]{u0, 0.0f});
+                    rgb, light, overlay, u0, 0.0f);
             vertex(consumer, pose, toCentre.add(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, new float[]{u1, 0.0f});
+                    rgb, light, overlay, u1, 0.0f);
             vertex(consumer, pose, toCentre.subtract(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, new float[]{u1, vBack});
+                    rgb, light, overlay, u1, vBack);
             vertex(consumer, pose, fromCentre.subtract(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, new float[]{u0, vBack});
+                    rgb, light, overlay, u0, vBack);
         }
     }
 
@@ -591,13 +723,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static void patternVertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
                                       Vec3 origin, Vertex vertex, double spanA, double spanB,
                                       double offsetBias, Vec3 normal, int rgb, int light, int overlay) {
-        Vec3 position = position(frame, origin, vertex, offsetBias);
         // Banner flag face: the 20x40 rectangle at (1, 1) in a 64x64 pattern
         // texture (see ModelPart.Cube's box unwrap). b grows away from the
         // yard, and the banner's v grows downwards, so the two line up.
         float u = (float) ((BANNER_U0 + BANNER_WIDTH * (vertex.a() - frame.minA()) / spanA) / BANNER_TEXTURE);
         float v = (float) ((BANNER_V0 + BANNER_HEIGHT * (vertex.b() - frame.minB()) / spanB) / BANNER_TEXTURE);
-        vertex(consumer, pose, position, normal, rgb, light, overlay, new float[]{u, v});
+        sheetVertex(consumer, pose, frame, origin, vertex.a(), vertex.b(), vertex.offset() + offsetBias,
+                normal, u, v, rgb, light, overlay);
     }
 
     // ------------------------------------------------------------------
@@ -659,37 +791,67 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     // Vertex helpers
     // ------------------------------------------------------------------
 
+    /** Corner UVs of a box face, in the order {@link #quad} emits them. */
+    private static final float[][] QUAD_UV = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
+
     private static void quad(VertexConsumer consumer, PoseStack.Pose pose,
                              Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, int rgb, int light, int overlay) {
-        float[][] uv = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-        vertex(consumer, pose, a, normal, rgb, light, overlay, uv[0]);
-        vertex(consumer, pose, b, normal, rgb, light, overlay, uv[1]);
-        vertex(consumer, pose, c, normal, rgb, light, overlay, uv[2]);
-        vertex(consumer, pose, d, normal, rgb, light, overlay, uv[3]);
+        vertex(consumer, pose, a, normal, rgb, light, overlay, QUAD_UV[0][0], QUAD_UV[0][1]);
+        vertex(consumer, pose, b, normal, rgb, light, overlay, QUAD_UV[1][0], QUAD_UV[1][1]);
+        vertex(consumer, pose, c, normal, rgb, light, overlay, QUAD_UV[2][0], QUAD_UV[2][1]);
+        vertex(consumer, pose, d, normal, rgb, light, overlay, QUAD_UV[3][0], QUAD_UV[3][1]);
     }
 
     /**
-     * One cloth vertex.
+     * One cloth vertex, with the texture coordinates the weave needs.
      *
      * <p>Texture coordinates are in blocks of canvas, anchored at the frame's
      * minimum so they stay positive for the common case where the hull spans
      * both sides of the origin. They are not normalised to the sheet: the cloth
      * weave must not stretch when the sail is made larger.
+     *
+     * <p>The position is expanded from the frame's three vectors here rather
+     * than through {@link SailFrame#point}, which allocates three {@code Vec3}
+     * per call. A full-detail mesh is drawn twice per frame, so at six thousand
+     * vertices this is tens of thousands of short-lived objects per sail per
+     * frame — enough to show up as hitching once a harbour has several rigs.
      */
-    private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
-                               Vertex vertex, double offsetBias, Vec3 normal, int rgb, int light, int overlay) {
-        Vec3 position = position(frame, origin, vertex, offsetBias);
+    private static void clothVertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
+                                    Vertex vertex, double offsetBias, Vec3 normal,
+                                    int rgb, int light, int overlay) {
         double repeat = textureBlocks();
         float u = (float) ((vertex.a() - frame.minA()) / repeat);
         float v = (float) ((vertex.b() - frame.minB()) / repeat);
-        vertex(consumer, pose, position, normal, rgb, light, overlay, new float[]{u, v});
+        sheetVertex(consumer, pose, frame, origin, vertex.a(), vertex.b(), vertex.offset() + offsetBias,
+                normal, u, v, rgb, light, overlay);
+    }
+
+    /** Emits one sheet vertex at (a, b), pushed off the sheet by normalOffset blocks. */
+    private static void sheetVertex(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
+                                    double a, double b, double normalOffset, Vec3 normal,
+                                    float u, float v, int rgb, int light, int overlay) {
+        Vec3 axis = frame.axis();
+        Vec3 down = frame.down();
+        Vec3 outward = frame.normal();
+        addVertex(consumer, pose,
+                (float) (origin.x + axis.x * a + down.x * b + outward.x * normalOffset),
+                (float) (origin.y + axis.y * a + down.y * b + outward.y * normalOffset),
+                (float) (origin.z + axis.z * a + down.z * b + outward.z * normalOffset),
+                normal, rgb, light, overlay, u, v);
     }
 
     private static void vertex(VertexConsumer consumer, PoseStack.Pose pose, Vec3 position, Vec3 normal,
-                               int rgb, int light, int overlay, float[] uv) {
-        consumer.addVertex(pose, (float) position.x, (float) position.y, (float) position.z)
+                               int rgb, int light, int overlay, float u, float v) {
+        addVertex(consumer, pose, (float) position.x, (float) position.y, (float) position.z,
+                normal, rgb, light, overlay, u, v);
+    }
+
+    /** The one place a vertex reaches the buffer; everything above computes it. */
+    private static void addVertex(VertexConsumer consumer, PoseStack.Pose pose, float x, float y, float z,
+                                  Vec3 normal, int rgb, int light, int overlay, float u, float v) {
+        consumer.addVertex(pose, x, y, z)
                 .setColor((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF, 255)
-                .setUv(uv[0], uv[1])
+                .setUv(u, v)
                 .setOverlay(overlay)
                 .setLight(light)
                 .setNormal(pose, (float) normal.x, (float) normal.y, (float) normal.z);
