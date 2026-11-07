@@ -892,6 +892,21 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
+     * Ponder preview helper: pin the client's furl position without a server.
+     *
+     * <p>Only {@link #clientUnfurl} is read by the renderer, and normally it is
+     * moved by a server packet. A Ponder scene loads block data on the client
+     * and never runs the server tick, so without this the sheet would stay
+     * rolled up in every scene even though the structure says unfurl 1.0.
+     * Lives on the block entity so the field stays private; it is harmless
+     * outside Ponder because the next server sync overwrites it.
+     */
+    public void setPreviewUnfurl(float value) {
+        unfurl = Mth.clamp(value, 0.0f, 1.0f);
+        clientUnfurl.startWithValue(unfurl);
+    }
+
+    /**
      * M1 probe: queue one impulse to verify the sub-level coordinate frame.
      * The impulse is applied on the next Sable physics tick, so it goes through
      * exactly the same path the real thrust will use.

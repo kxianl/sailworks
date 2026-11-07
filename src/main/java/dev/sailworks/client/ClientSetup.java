@@ -1,5 +1,7 @@
 package dev.sailworks.client;
 
+import dev.sailworks.client.ponder.SailworksPonderPlugin;
+import net.createmod.ponder.foundation.PonderIndex;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
@@ -26,5 +28,17 @@ public final class ClientSetup {
 
     public static void registerConfigScreen(ModContainer container) {
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+    }
+
+    /**
+     * Adds the sail scenes to Ponder's index.
+     *
+     * <p>Plugins have to be added before Ponder's {@code modLoadCompleted}
+     * calls {@code PonderIndex.registerAll}; the mod constructor is the earliest
+     * point that is guaranteed to run on every client, so it is where this is
+     * called from.
+     */
+    public static void registerPonder() {
+        PonderIndex.addPlugin(new SailworksPonderPlugin());
     }
 }

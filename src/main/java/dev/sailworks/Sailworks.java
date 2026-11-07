@@ -45,6 +45,9 @@ public final class Sailworks {
         if (FMLEnvironment.dist == Dist.CLIENT) {
             container.registerConfig(ModConfig.Type.CLIENT, SailworksClientConfig.SPEC);
             ClientSetup.registerConfigScreen(container);
+            // Ponder scenes are client-only; registering them here is early
+            // enough for Ponder to index them once mod loading completes.
+            ClientSetup.registerPonder();
         }
     }
 }

@@ -1,0 +1,125 @@
+# 思索（Ponder）场景制作与修改
+
+这篇文档写给要改帆工思索场景的人。目标是：知道场景由哪几块组成、改坐标或文案时
+要同步改哪里、怎么在游戏里确认没有写错。API 用法都是按 Ponder 1.0.82 的公开
+接口写的，没有读过 Sable / Simulated 的源码。
+
+## 它是什么
+
+Ponder 是 Create 自带的演示动画系统。一个“场景”由三部分组成：
+
+1. **结构示意图**（`.nbt`）：在固定的小空间里摆好的方块，Ponder 把它还原成一个
+   只用于渲染的 `PonderLevel`；
+2. **脚本**（`PonderStoryBoard`）：按时间轴执行的一条条指令——显示区块、转视角、
+   弹出文字、高亮方块、画出“拿着某物品右键”的鼠标提示；
+3. **文案**：`lang/*.json` 里的 `sailworks.ponder.*` 键。
+
+场景不跑服务端 tick，也不改玩家存档。它只演示“对方块做什么、会看到什么”，
+不执行真实玩法逻辑（比如帆索链接器不会真的把方块绑上）。
+
+## 文件清单
+
+| 作用 | 路径 |
+| --- | --- |
+| 场景脚本（三个 storyboard） | `src/main/java/dev/sailworks/client/ponder/SailworksPonderScenes.java` |
+| 场景与索引标签注册 | `src/main/java/dev/sailworks/client/ponder/SailworksPonderPlugin.java` |
+| 客户端注册入口 | `src/main/java/dev/sailworks/client/ClientSetup.java` 的 `registerPonder()` |
+| 结构示意图 | `src/main/resources/assets/sailworks/ponder/sail_rig.nbt` |
+| 示意图生成脚本 | `scripts/gen_ponder_schematic.py` |
+| 中英文文案 | `assets/sailworks/lang/en_us.json`、`zh_cn.json` |
+
+注册时机：`Sailworks` 的构造器只在物理客户端调用 `ClientSetup.registerPonder()`。
+Ponder 在模组加载完成时把所有登记的 storyboard 编译成场景，因此这里必须早于
+那一刻；不要在 `FMLClientSetupEvent` 之后才注册。
+
+## 三个场景
+
+| 场景 id | 挂在哪个物品下 | 内容 |
+| --- | --- | --- |
+| `sail_rig` | 风帆控制器 | 控制器、桅杆顶点、风帆支点分别是什么 |
+| `sail_cloth` | 风帆控制器 | 调整界面、染色、旗帜印花 |
+| `sail_binding` | 帆索链接器 | 选支点、选两个桅杆、提交的三步 |
+
+同一个物品可以挂多个场景（控制器的两页）。它们共用同一张示意图
+`sail_rig`，靠 `scene.title(...)` 里的 id 区分，文案也按这个 id 取。
+
+## 坐标
+
+示意图是结构局部坐标，原点是结构最小角，不是世界坐标。布局常量在生成脚本和
+场景代码里各写了一份，**改一边必须改另一边**：
+
+| 方块 | 坐标 |
+| --- | --- |
+| 风帆控制器（朝北） | `(4, 1, 4)` |
+| 桅杆顶点 | `(1, 5, 2)`、`(7, 5, 2)` |
+| 风帆支点 | `(1, 1, 2)`、`(7, 1, 2)`、`(1, 3, 2)` |
+| 结构尺寸 | `9 × 6 × 7` |
+
+帆面在 `z = 2` 的平面上，控制器在 `z = 4` 朝北（`north` 是 `-z`），所以帆在
+控制器正前方两格。控制器方块实体在 NBT 里已经预绑好了这五个坐标，场景里不用
+再“绑一遍”就能看到完整的帆。
+
+改布局的流程：
+
+1. 改 `scripts/gen_ponder_schematic.py` 顶部的常量；
+2. 运行 `python scripts/gen_ponder_schematic.py` 重新生成 `sail_rig.nbt`；
+3. 同步改 `SailworksPonderScenes.java` 里引用这些坐标的地方；
+4. `./scripts/dev-build.ps1 build`。
+
+不要手改 NBT：它是二进制且不可审阅，脚本是唯一事实来源。结构格式是原版
+`StructureTemplate`（`DataVersion` 3955 对应 1.21.1），Ponder 按
+`assets/<命名空间>/ponder/<路径>.nbt` 读取。
+
+## 加一个场景
+
+1. 在 `SailworksPonderScenes` 里加一个静态方法，签名是
+   `(SceneBuilder scene, SceneBuildingUtil util)`；
+2. 在 `SailworksPonderPlugin.registerScenes` 里登记：
+   ```java
+   helper.addStoryBoard(CONTROLLER, SailworksPonderScenes.SCHEMATIC,
+           SailworksPonderScenes::myScene);
+   ```
+   `CONTROLLER` / `LINK` 就是要挂载的物品 id；
+3. 在两份 lang 文件里加 `sailworks.ponder.<场景id>.header` 和
+   `sailworks.ponder.<场景id>.text_1`、`text_2`……
+4. 重启客户端。
+
+**文案键由调用顺序决定**：场景里第 n 次 `showText(...)` 自动登记成 `text_n`。
+所以增删或调换 `showText` 的顺序，必须同步改语言文件里的编号。
+
+## 常用指令速查
+
+| 想要的效果 | 写法 |
+| --- | --- |
+| 设场景 id 和英文标题 | `scene.title("id", "English title")` |
+| 底板大小 | `scene.configureBasePlate(0, 0, 9)`、`scene.showBasePlate()` |
+| 停顿 n tick | `scene.idle(20)`（20 tick = 1 秒） |
+| 显示一整块区域 | `scene.world().showSection(util.select().everywhere(), Direction.DOWN)` |
+| 显示指定范围 | `util.select().fromTo(x1, y1, z1, x2, y2, z2)` |
+| 显示单个方块 | `util.select().position(x, y, z)` |
+| 文字气泡 | `scene.overlay().showText(90).text("...").colored(PonderPalette.GREEN).pointAt(util.vector().centerOf(x, y, z)).placeNearTarget()` |
+| 高亮一批方块 | `scene.overlay().showOutline(PonderPalette.BLUE, new Object(), selection, 70)` |
+| “拿着某物品右键”提示 | `scene.overlay().showControls(pos, Pointing.UP, 70).withItem(new ItemStack(item)).rightClick()` |
+| 滚轮提示 | `scene.overlay().showCenteredScrollInput(util.grid().at(x, y, z), Direction.UP, 70)` |
+| 改场景里的方块实体 | `scene.world().modifyBlockEntity(util.grid().at(x, y, z), MyBlockEntity.class, be -> ...)` |
+| 结束 | `scene.markAsFinished()` |
+
+## 帆工特有的三个坑
+
+1. **布面是方块实体渲染器画的，不是方块本身。** 控制器所在的区块一显示，整张
+   帆就会画出来。所以「搭一面帆」场景一次性显示整个结构，再用高亮分步讲解；
+   如果按区块逐块显示，会出现“帆先挂在空中、桅杆后滑进来”的怪画面。
+2. **Ponder 没有服务端 tick。** 客户端的张起度由一个平滑插值器驱动，正常靠服务端
+   同步推进；Ponder 里它一直停在 0，帆会卷着。所以场景里调用
+   `setPreviewUnfurl(1.0f)` 把它钉在满张状态。
+3. **场景不能真的执行物品逻辑。** 链接器场景只演示“拿什么、点哪里、按哪键”，
+   按钮不会真的改数据。文案要写成“右键会发生什么”，不要假装已经发生。
+
+## 调试
+
+- 进游戏，手持风帆控制器或帆索链接器，按默认 `W`（按键设置里可改）打开思索；
+  也可以在思索索引里找「风帆」标签。
+- 看不到场景：检查 `logs/latest.log`。示意图路径或格式错误、场景脚本抛异常都会
+  在加载完成时打出来，搜索 `Ponder`、`schematic`、`ERROR`。
+- 文字空白或串位：多半是 lang 键的 `text_n` 编号和 `showText` 顺序对不上。
+- 改完场景必须重启客户端——场景在加载完成时编译，热重载不会重跑 storyboard。
