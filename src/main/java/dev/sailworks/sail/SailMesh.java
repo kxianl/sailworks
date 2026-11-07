@@ -370,7 +370,7 @@ public final class SailMesh {
                              Detail detail, double edgeBowSlackFraction, double edgeBowMaxFraction) {
         double thickness = Mth.clamp(halfThickness, MIN_HALF_THICKNESS, MAX_HALF_THICKNESS);
         List<Point2> hull = frame.hull();
-        if (hull.size() < SailGeometry.MIN_ANCHORS) {
+        if (hull.size() < SailGeometry.MIN_OUTLINE_POINTS) {
             return Mesh.EMPTY;
         }
 

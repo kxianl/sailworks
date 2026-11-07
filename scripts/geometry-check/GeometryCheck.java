@@ -68,6 +68,20 @@ public final class GeometryCheck {
                     triangle.hull().size());
         }
 
+        // Two mast heads plus one anchor: the yard ends are outline points as
+        // well, so three points in total already enclose a triangle. This is
+        // the layout the goggles used to call "not enough anchors".
+        SailFrame yardTriangle = SailGeometry.fit(new Vec3(1, 0, 0), List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0), new Vec3(0, -3, 0)),
+                new SailGeometry.SailOptions(2, null, SailGeometry.DEFAULT_CLOTH));
+        check("two masts plus one anchor: a frame exists", yardTriangle != null, null);
+        if (yardTriangle != null) {
+            check("two masts plus one anchor: area is half the yard box",
+                    near(yardTriangle.area(), 6.0), yardTriangle.area());
+            check("two masts plus one anchor: hull keeps three points",
+                    yardTriangle.hull().size() == 3, yardTriangle.hull().size());
+        }
+
         // An interior anchor must not inflate the hull or the area.
         SailFrame withInterior = SailGeometry.fit(new Vec3(1, 0, 0), List.of(
                 new Vec3(-2, 0, 0), new Vec3(2, 0, 0),

@@ -823,9 +823,14 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                 .forGoggles(tooltip, 1);
 
         int anchorCount = anchors.size();
+        // The outline is the anchors *plus* the mast heads: two mast heads and
+        // one anchor are already a triangular sail. Colouring this line by the
+        // anchor count alone used to redden a rig that was perfectly usable.
+        int outlinePoints = anchorCount + masts.size();
         Lang.builder(Sailworks.MOD_ID)
                 .translate("goggles.anchors", anchorCount)
-                .style(anchorCount < SailGeometry.MIN_ANCHORS ? ChatFormatting.RED : ChatFormatting.GRAY)
+                .style(outlinePoints < SailGeometry.MIN_OUTLINE_POINTS
+                        ? ChatFormatting.RED : ChatFormatting.GRAY)
                 .forGoggles(tooltip, 1);
 
         // The yard is what decides the sail's plane, so the goggles report how
@@ -846,10 +851,10 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
                     .forGoggles(tooltip, 1);
         }
 
-        if (anchorCount < SailGeometry.MIN_ANCHORS) {
+        if (outlinePoints < SailGeometry.MIN_OUTLINE_POINTS) {
             // No polygon, no sail: say how to fix it instead of printing 0.0.
             Lang.builder(Sailworks.MOD_ID)
-                    .translate("goggles.bind_hint", SailGeometry.MIN_ANCHORS)
+                    .translate("goggles.bind_hint", SailGeometry.MIN_OUTLINE_POINTS)
                     .style(ChatFormatting.DARK_GRAY)
                     .forGoggles(tooltip, 1);
             return true;
@@ -857,7 +862,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
 
         SailGeometry.SailFrame frame = getSailFrame();
         if (frame == null) {
-            // Three or more anchors, but they sit on one line: not a sail.
+            // Enough points, but they sit on one line: not a sail.
             Lang.builder(Sailworks.MOD_ID)
                     .translate("goggles.degenerate")
                     .style(ChatFormatting.RED)

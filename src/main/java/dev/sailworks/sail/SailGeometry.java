@@ -41,8 +41,16 @@ import java.util.Map;
  */
 public final class SailGeometry {
 
-    /** Below three distinct points there is no enclosed area. */
-    public static final int MIN_ANCHORS = 3;
+    /**
+     * Below three distinct outline points there is no enclosed area.
+     *
+     * <p>The count is anchors <em>plus</em> mast heads, not anchors alone: the
+     * mast heads are part of the outline (see {@link #fit}), so two mast heads
+     * and one anchor already form a triangular sail, and so do one mast head
+     * and two anchors. Three anchors were only required before mast heads
+     * existed, when they were the only points a player could place.
+     */
+    public static final int MIN_OUTLINE_POINTS = 3;
 
     /**
      * Scatter (blocks squared, summed over anchors) below which the anchors are
@@ -142,7 +150,7 @@ public final class SailGeometry {
      * @return the frame, or {@code null} when the anchors enclose no area
      */
     public static SailFrame fit(Vec3 axis, List<Vec3> offsets, SailOptions options) {
-        if (offsets.size() < MIN_ANCHORS || axis.lengthSqr() < 1.0e-12) {
+        if (offsets.size() < MIN_OUTLINE_POINTS || axis.lengthSqr() < 1.0e-12) {
             return null;
         }
         int yardCount = options.yardCount();
@@ -219,7 +227,7 @@ public final class SailGeometry {
         }
 
         List<Point2> hull = convexHull(projected);
-        if (hull.size() < MIN_ANCHORS) {
+        if (hull.size() < MIN_OUTLINE_POINTS) {
             return null;
         }
 
