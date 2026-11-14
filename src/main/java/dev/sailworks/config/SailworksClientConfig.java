@@ -81,6 +81,19 @@ public final class SailworksClientConfig {
     public static final ModConfigSpec.DoubleValue EDGE_BOW_MAX_FRACTION;
 
     /**
+     * Whether a free sail edge bulges towards the force direction.
+     *
+     * <p>Gravity sag is always on and is not this option. What this adds is the
+     * out-of-plane half of a loaded edge: between two anchors, the foot or
+     * leech leaves the sail plane and curves the way the sail pushes, instead
+     * of only widening within the plane. The dome depth itself is not changed.
+     *
+     * <p>Visual only: thrust and stress are still paid on the flat outline
+     * area, and the server never sees this setting.
+     */
+    public static final ModConfigSpec.BooleanValue EDGE_BILLOW;
+
+    /**
      * How far banner patterns sit outside the cloth face, blocks.
      *
      * <p>They must be in front of the cloth or they z-fight it. 0.003 is also
@@ -130,6 +143,14 @@ public final class SailworksClientConfig {
                 .comment("Hard cap on that bow as a fraction of the edge length.",
                         "Stops a short edge from curling into a loop on very slack cloth.")
                 .defineInRange("edgeBowMaxFraction", 0.15, 0.0, 1.0);
+        EDGE_BILLOW = builder
+                .comment("Let a free sail edge bulge towards the force direction.",
+                        "Between two anchors the foot or leech curves out of the sail",
+                        "plane the way the sail pushes, on top of its in-plane bow.",
+                        "Gravity sag is always on and is not controlled here. The belly",
+                        "depth is unchanged. Visual only: thrust and stress still use",
+                        "the flat outline area.")
+                .define("edgeBillow", true);
         builder.pop();
 
         builder.comment("Banner patterns").push("patterns");

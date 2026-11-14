@@ -69,6 +69,7 @@
   "sailworks.configuration.cloth": "Slack cloth shape",
   "sailworks.configuration.edgeBowFraction": "Edge bow fraction",
   "sailworks.configuration.edgeBowMaxFraction": "Edge bow cap",
+  "sailworks.configuration.edgeBillow": "Edge billow towards force",
   "sailworks.configuration.patterns": "Banner patterns",
   "sailworks.configuration.patternLift": "Pattern lift",
   "sailworks.ponder.tag.sails": "Sails",

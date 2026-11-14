@@ -69,6 +69,7 @@
   "sailworks.configuration.cloth": "松布形状",
   "sailworks.configuration.edgeBowFraction": "帆边外鼓比例",
   "sailworks.configuration.edgeBowMaxFraction": "帆边外鼓上限",
+  "sailworks.configuration.edgeBillow": "帆边受力凸出",
   "sailworks.configuration.patterns": "旗帜花纹",
   "sailworks.configuration.patternLift": "花纹离面距离",
   "sailworks.ponder.tag.sails": "风帆",

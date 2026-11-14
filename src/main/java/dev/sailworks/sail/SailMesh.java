@@ -86,6 +86,51 @@ public final class SailMesh {
     public static final int MAX_SPOKES = 256;
 
     /**
+     * Gravity sag of a free edge, as a fraction of the visible belly depth.
+     *
+     * <p>Always applied — this is not a client option. The sag runs along the
+     * in-plane component of world gravity, projected off the edge, so a
+     * vertical leech (gravity running along the edge) does not move and a
+     * horizontal foot droops. Zero on a taut sail because it is proportional to
+     * the belly, which is zero there. 0.4 is uncalibrated: it puts about a
+     * block of droop in the foot of a 10x10 sail at 110% cloth.
+     */
+    public static final double GRAVITY_SAG_FRACTION = 0.4;
+
+    /**
+     * Cap on the gravity sag as a fraction of the edge it acts on, dimensionless.
+     *
+     * <p>Without it a short foot on a very slack sail would sag further than it
+     * is long and fold into a loop.
+     */
+    public static final double GRAVITY_SAG_MAX_FRACTION = 0.25;
+
+    /**
+     * Optional bulge of a free edge along the sail normal, as a fraction of
+     * the belly depth.
+     *
+     * <p>This is the client option: between two anchors, the edge leaves the
+     * sail plane and curves towards the force (the frame normal, which is also
+     * the thrust direction). The existing edge bow stays in the sail plane;
+     * this is the out-of-plane half, and it is what makes a loaded foot look
+     * pushed rather than merely wide.
+     *
+     * <p>0.5 is an uncalibrated feel value: on a 10x10 sail at 200% cloth the
+     * foot midpoint moves about two blocks towards the force. The direction is
+     * always +normal: the sail pushes one way, and cloth under load bows the
+     * same way.
+     */
+    public static final double EDGE_BILLOW_FRACTION = 0.5;
+
+    /**
+     * Cap on that normal bulge as a fraction of the edge length, dimensionless.
+     *
+     * <p>Same reason as {@link #GRAVITY_SAG_MAX_FRACTION}: a short edge should
+     * not be able to bow further than it is long.
+     */
+    public static final double EDGE_BILLOW_MAX_FRACTION = 0.2;
+
+    /**
      * Hard vertex budget.
      *
      * <p>The mesh is built once per unfurl step and cached, so the budget buys
@@ -353,11 +398,12 @@ public final class SailMesh {
     public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness,
                              double edgeBowSlackFraction, double edgeBowMaxFraction) {
         return build(frame, unfurl, solid, halfThickness, Detail.DEFAULT,
-                edgeBowSlackFraction, edgeBowMaxFraction);
+                edgeBowSlackFraction, edgeBowMaxFraction, false);
     }
 
     /**
-     * Builds the mesh with explicit density as well.
+     * Builds the mesh with explicit density as well, with the optional edge
+     * billow off.
      *
      * <p>The ring and spoke caps scale with {@code detail.maxEdge()}: they exist
      * as a safety stop for the subdivision loop, and leaving them fixed would
@@ -368,6 +414,25 @@ public final class SailMesh {
      */
     public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness,
                              Detail detail, double edgeBowSlackFraction, double edgeBowMaxFraction) {
+        return build(frame, unfurl, solid, halfThickness, detail,
+                edgeBowSlackFraction, edgeBowMaxFraction, false);
+    }
+
+    /**
+     * Builds the mesh with explicit density, and chooses whether free edges
+     * also bulge along the sail normal.
+     *
+     * <p>Gravity sag is always applied; this flag only adds {@link
+     * #EDGE_BILLOW_FRACTION}. The outline, the routing and the anchors are the
+     * same either way. The geometry check exercises both, and the renderer
+     * picks one from the client config.
+     *
+     * @param edgeBillow whether a free edge bows towards the force direction,
+     *                   on top of its in-plane bow and gravity sag
+     */
+    public static Mesh build(SailFrame frame, float unfurl, SolidQuery solid, double halfThickness,
+                             Detail detail, double edgeBowSlackFraction, double edgeBowMaxFraction,
+                             boolean edgeBillow) {
         double thickness = Mth.clamp(halfThickness, MIN_HALF_THICKNESS, MAX_HALF_THICKNESS);
         List<Point2> hull = frame.hull();
         if (hull.size() < SailGeometry.MIN_OUTLINE_POINTS) {
@@ -391,6 +456,14 @@ public final class SailMesh {
         double yard = frame.minB();
         double belly = frame.bulge() * unfurl;
 
+        // World gravity (0, -1, 0) expressed in the frame's in-plane axes.
+        // The normal component is deliberately dropped: it would move cloth
+        // into blocks that the routing, which only searches along the normal,
+        // already cleared. A horizontal sail therefore keeps its dome; its
+        // in-plane gravity is zero, which is the honest limit of this model.
+        double gravityA = -frame.axis().y;
+        double gravityB = -frame.down().y;
+
         // Caps for the subdivision loop. They grow with a finer requested edge
         // so the setting is not silently cancelled by the old fixed limits; the
         // vertex budget still bounds the result.
@@ -404,6 +477,7 @@ public final class SailMesh {
         List<Point2> outline;
         boolean[] pinned;
         double[] base;
+        double[] billow;
         int spokes;
         int rings;
         double centreA;
@@ -411,10 +485,11 @@ public final class SailMesh {
         double maxRadius;
         for (int attempt = 0; ; attempt++) {
             subdivided = subdivide(hull, frame.hullOffsets(), cell, belly, yard,
-                    edgeBowSlackFraction, edgeBowMaxFraction);
+                    edgeBowSlackFraction, edgeBowMaxFraction, gravityA, gravityB, edgeBillow);
             outline = subdivided.points();
             pinned = subdivided.pinned();
             base = subdivided.base();
+            billow = subdivided.billow();
             spokes = outline.size();
 
             centreA = 0.0;
@@ -478,6 +553,17 @@ public final class SailMesh {
         }
         meanBase /= base.length;
 
+        // The optional normal bulge of the free edges (zero when the client
+        // option is off). Like the anchor offset it is carried by the outline
+        // and blended to the mean at the centre; unlike it, it is already
+        // scaled by unfurl (it was derived from the bellying slack), so it is
+        // not multiplied by unfurl again.
+        double meanBillow = 0.0;
+        for (double value : billow) {
+            meanBillow += value;
+        }
+        meanBillow /= billow.length;
+
         for (int r = 0; r <= rings; r++) {
             double t = (double) r / rings;
             for (int i = 0; i < spokes; i++) {
@@ -498,7 +584,8 @@ public final class SailMesh {
                 // is the same dome on every sail, the anchor offset is where the
                 // rig happens to be crooked.
                 offset[k] = (meanBase + (base[i] - meanBase) * t) * unfurl
-                        + belly * Math.sin(Math.PI * 0.5 * (1.0 - t));
+                        + belly * Math.sin(Math.PI * 0.5 * (1.0 - t))
+                        + meanBillow + (billow[i] - meanBillow) * t;
             }
         }
 
@@ -557,8 +644,10 @@ public final class SailMesh {
      * @param base   {@code base[i]} is the normal offset, in blocks, that
      *               {@code points[i]} must keep: a hull corner's own anchor
      *               offset, interpolated along the edge between two corners
+     * @param billow {@code billow[i]} is the optional extra normal offset of a
+     *               free edge towards the force direction, zero at corners
      */
-    private record Subdivided(List<Point2> points, boolean[] pinned, double[] base) {
+    private record Subdivided(List<Point2> points, boolean[] pinned, double[] base, double[] billow) {
     }
 
     /**
@@ -582,18 +671,30 @@ public final class SailMesh {
      * laced to the spar there, and bowing it would lift the head of the sail off
      * the yard it hangs from.
      *
+     * <p>A free edge also sags towards world gravity, always. The gravity
+     * vector's in-plane part is projected off the edge direction, so a
+     * horizontal foot drops and a vertical leech (gravity running along it)
+     * does not move. The profile is the same {@code sin(pi t)} as the bow, so
+     * the corners stay exact. If {@code edgeBillow} is set, the same edge also
+     * bows along the sail normal, towards the force direction.
+     *
      * @param slack belly depth at this unfurl, blocks; 0 gives straight edges
      * @param yardB b of the yard line (the frame's {@code minB}), blocks
      * @param slackFraction sagitta as a fraction of {@code slack}, dimensionless
      * @param maxLengthFraction cap as a fraction of the edge length, dimensionless
+     * @param gravityA in-plane gravity along the yard, dimensionless; 0 = no sag
+     * @param gravityB in-plane gravity away from the yard, dimensionless
+     * @param edgeBillow whether free edges also bow towards the force direction
      */
     private static Subdivided subdivide(List<Point2> hull, List<Double> hullOffsets, double target,
                                         double slack, double yardB,
-                                        double slackFraction, double maxLengthFraction) {
+                                        double slackFraction, double maxLengthFraction,
+                                        double gravityA, double gravityB, boolean edgeBillow) {
         int n = hull.size();
         List<Point2> points = new ArrayList<>();
         List<Boolean> pinned = new ArrayList<>();
         List<Double> base = new ArrayList<>();
+        List<Double> billow = new ArrayList<>();
         for (int i = 0; i < n; i++) {
             Point2 from = hull.get(i);
             Point2 to = hull.get((i + 1) % n);
@@ -613,6 +714,23 @@ public final class SailMesh {
             // hull, but dividing by it would poison every point on the edge.
             double outA = length < 1.0e-12 ? 0.0 : dy / length;
             double outB = length < 1.0e-12 ? 0.0 : -dx / length;
+            // Gravity sag, likewise zero on the yard edge (laced to the spar)
+            // and on a degenerate edge. Only the part perpendicular to the
+            // edge moves: that is what a rope between two tied points does.
+            double sag = onYard || length < 1.0e-12
+                    ? 0.0
+                    : Math.min(GRAVITY_SAG_FRACTION * slack,
+                            GRAVITY_SAG_MAX_FRACTION * length);
+            double alongA = length < 1.0e-12 ? 0.0 : dx / length;
+            double alongB = length < 1.0e-12 ? 0.0 : dy / length;
+            double parallel = gravityA * alongA + gravityB * alongB;
+            double sagA = (gravityA - parallel * alongA) * sag;
+            double sagB = (gravityB - parallel * alongB) * sag;
+            // Optional out-of-plane billow towards the force (+normal). Same
+            // sin profile, so it is zero at both corners too.
+            double billowAmount = edgeBillow && !onYard && length > 1.0e-12
+                    ? Math.min(EDGE_BILLOW_FRACTION * slack, EDGE_BILLOW_MAX_FRACTION * length)
+                    : 0.0;
             // The end point belongs to the next edge, so only the interior
             // points are emitted here. s == 0 emits the hull vertex itself,
             // which is the anchor corner and therefore pinned.
@@ -621,10 +739,11 @@ public final class SailMesh {
                 // sin(pi*t): 0 at both corners, 1 at the middle of the edge.
                 double wave = Math.sin(Math.PI * t);
                 points.add(new Point2(
-                        from.x() + dx * t + outA * bow * wave,
-                        from.y() + dy * t + outB * bow * wave));
+                        from.x() + dx * t + outA * bow * wave + sagA * wave,
+                        from.y() + dy * t + outB * bow * wave + sagB * wave));
                 pinned.add(s == 0);
                 base.add(fromOffset + (toOffset - fromOffset) * t);
+                billow.add(billowAmount * wave);
             }
         }
         boolean[] flags = new boolean[pinned.size()];
@@ -635,7 +754,11 @@ public final class SailMesh {
         for (int i = 0; i < baseValues.length; i++) {
             baseValues[i] = base.get(i);
         }
-        return new Subdivided(points, flags, baseValues);
+        double[] billowValues = new double[billow.size()];
+        for (int i = 0; i < billowValues.length; i++) {
+            billowValues[i] = billow.get(i);
+        }
+        return new Subdivided(points, flags, baseValues, billowValues);
     }
 
     /**

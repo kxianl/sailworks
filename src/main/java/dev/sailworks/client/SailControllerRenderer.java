@@ -169,6 +169,18 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static final double LOD_HYSTERESIS = 4.0;
 
     /**
+     * Distance past which the facing arrows are not drawn, blocks.
+     *
+     * <p>The arrows use their own texture, so every sail that draws them makes
+     * the shared buffer source end the cloth buffer and start a marker one (and
+     * the next sail ends it again): two extra draw calls per rig, every frame.
+     * Under a shader pack those flushes cost more than the arrows are worth.
+     * They are a build aid for the player standing at the controller, not
+     * detail anyone reads from across a harbour.
+     */
+    private static final double ARROW_DISTANCE = 24.0;
+
+    /**
      * Mesh cache, one entry per controller.
      *
      * <p>A block entity renderer is a singleton shared by every controller in
@@ -194,8 +206,8 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * change without having to nudge every controller.
      */
     private record Cached(SailFrame frame, Vec3 origin, float unfurl, float thickness,
-                          int lod, SailMesh.Detail detail, double edgeBowFraction,
-                          double edgeBowMaxFraction, Mesh mesh) {
+                          int lod, SailMesh.Detail detail, boolean edgeBillow,
+                          double edgeBowFraction, double edgeBowMaxFraction, Mesh mesh) {
     }
 
     /**
@@ -215,17 +227,32 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         for (BlockPos anchor : be.getAnchors()) {
             box = box.minmax(new AABB(anchor));
         }
-        // The belly is part of the sail, and it can be as deep as the sheet is
-        // wide (see SailGeometry's bulge cap), so a fixed margin would cull a
-        // large sail that billows towards the camera. The routing may additionally
-        // push a vertex MAX_ROUTE blocks clear of an obstacle, so that is the
-        // floor of the margin even on a flat sheet.
-        double margin = 2.0 + SailMesh.MAX_ROUTE;
+        // The belly and the routing both push the cloth along the sail normal,
+        // not in every direction. Inflating the box isotropically by their full
+        // depth made a tall vertical sail's box several blocks too tall on
+        // every side, which keeps it in the shadow pass and the frustum tests
+        // long after it is off screen. So the depth is applied per axis,
+        // weighted by how much the normal points along that axis.
         SailFrame frame = be.getSailFrame();
-        if (frame != null) {
-            margin += frame.bulge();
+        if (frame == null) {
+            return box.inflate(2.0 + SailMesh.MAX_ROUTE);
         }
-        return box.inflate(margin);
+        // Free edges move in the sail plane by at most 0.15 of their length
+        // (edge bow) plus 0.25 (gravity sag); the diagonal bounds any one
+        // edge, and 2.0 covers the rim and thickness.
+        double diagonal = Math.hypot(frame.width(), frame.height());
+        double inPlane = 2.0 + 0.40 * diagonal;
+        double depth = frame.bulge() + SailMesh.MAX_ROUTE + 0.5;
+        if (SailworksClientConfig.EDGE_BILLOW.get()) {
+            // The optional edge billow runs along the normal, capped as a
+            // fraction of the edge length.
+            depth += SailMesh.EDGE_BILLOW_MAX_FRACTION * diagonal;
+        }
+        Vec3 normal = frame.normal();
+        return box.inflate(
+                inPlane + Math.abs(normal.x) * depth,
+                inPlane + Math.abs(normal.y) * depth,
+                inPlane + Math.abs(normal.z) * depth);
     }
 
     /**
@@ -248,12 +275,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     public void render(SailControllerBlockEntity be, float partialTick, PoseStack poseStack,
                        MultiBufferSource buffers, int packedLight, int packedOverlay) {
         PoseStack.Pose pose = poseStack.last();
+        double distance = cameraDistance(be);
         // The facing marker belongs to the block, not to the sail: it answers
         // "which way will this rig belly, and which way will it push" before a
         // single anchor is bound, which is exactly when the player is pointing
         // the controller. It can be switched off in the mod options once the
-        // rig is finished.
-        if (SailworksClientConfig.SHOW_FACING_ARROWS.get()) {
+        // rig is finished, and it is not worth a render-type flush at range.
+        if (SailworksClientConfig.SHOW_FACING_ARROWS.get() && distance <= ARROW_DISTANCE) {
             drawFacingArrows(buffers.getBuffer(RenderType.entityCutoutNoCull(MARKER)), pose, be,
                     packedLight, packedOverlay);
         }
@@ -266,10 +294,16 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         Vec3 origin = frameOriginLocal(be);
         float unfurl = be.getClientUnfurl(partialTick);
         float thickness = be.getHalfThickness();
-        double distance = cameraDistance(be);
         Mesh mesh = meshFor(be, frame, origin, unfurl, thickness, distance);
 
-        VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
+        // Culled, not NoCull. The sheet is submitted as two layers whose
+        // windings face opposite ways, so exactly one of them survives
+        // back-face culling from any viewpoint — including the shadow pass,
+        // where the light rather than the player is the eye. NoCull drew both
+        // layers plus their back faces, and alpha-cutout shaders cannot lean on
+        // early-Z to throw the hidden ones away, which is where a plain sail
+        // under a shader pack was losing its frame rate.
+        VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutout(CLOTH));
 
         if (unfurl < MIN_VISIBLE_UNFURL || mesh.isEmpty()) {
             drawRoll(consumer, pose, frame, origin, be.getDyeColor(), be.getCloth(), packedLight, packedOverlay);
@@ -293,7 +327,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             // throws "Not building!" and takes the whole client down. This
             // only happens once a patterned banner is stamped on the sail,
             // which is why a bare cloth never hit it.
-            consumer = buffers.getBuffer(RenderType.entityCutoutNoCull(CLOTH));
+            consumer = buffers.getBuffer(RenderType.entityCutout(CLOTH));
         }
         // A spar only exists when both mast heads are bound. Without them the
         // fitted frame still has a top edge, but that edge is the outline the
@@ -415,6 +449,7 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
                          float thickness, double distance) {
         double bowFraction = SailworksClientConfig.EDGE_BOW_FRACTION.get();
         double bowMaxFraction = SailworksClientConfig.EDGE_BOW_MAX_FRACTION.get();
+        boolean edgeBillow = SailworksClientConfig.EDGE_BILLOW.get();
         Cached cached = cache.get(be);
         int lod = lodFor(distance, cached == null ? 0 : cached.lod());
         SailMesh.Detail detail = detailFor(lod);
@@ -425,14 +460,15 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
                 && Math.abs(cached.thickness() - thickness) < 1.0e-4f
                 && cached.lod() == lod
                 && cached.detail().equals(detail)
+                && cached.edgeBillow() == edgeBillow
                 && cached.edgeBowFraction() == bowFraction
                 && cached.edgeBowMaxFraction() == bowMaxFraction) {
             return cached.mesh();
         }
 
         Mesh mesh = SailMesh.build(frame, unfurl, solidQuery(be), thickness, detail,
-                bowFraction, bowMaxFraction);
-        cache.put(be, new Cached(frame, origin, unfurl, thickness, lod, detail,
+                bowFraction, bowMaxFraction, edgeBillow);
+        cache.put(be, new Cached(frame, origin, unfurl, thickness, lod, detail, edgeBillow,
                 bowFraction, bowMaxFraction, mesh));
         return mesh;
     }
@@ -562,27 +598,46 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         List<Vertex> vertices = mesh.vertices();
         Vec3 front = frame.normal();
         Vec3 back = front.scale(-1);
+        // Which way the mesh's triangle order actually faces. SailGeometry may
+        // flip the normal for the controller's facing without reversing the
+        // hull, so the frame can be left-handed; the renderer cannot assume the
+        // winding below matches `front`. With culling on, a wrong guess makes
+        // the whole sail vanish.
+        Vec3 winding = frame.axis().cross(frame.down());
+        boolean frontFacesWinding = front.dot(winding) > 0.0;
         // Two layers, `thickness` apart, each with the normal pointing out of
         // its own side. A single layer would be invisible edge-on and would
         // z-fight any block face it lies against; the routing already keeps
         // both faces out of blocks at this same distance, so this is drawing
-        // exactly what the mesh promised.
+        // exactly what the mesh promised. Their windings are opposite, so under
+        // culling only the one facing the eye is rasterised.
         for (Triangle triangle : mesh.triangles()) {
             layer(consumer, pose, frame, origin, vertices, triangle, thickness,
-                    front, rgb, light, overlay);
+                    front, !frontFacesWinding, rgb, light, overlay);
             layer(consumer, pose, frame, origin, vertices, triangle, -thickness,
-                    back, rgb, light, overlay);
+                    back, frontFacesWinding, rgb, light, overlay);
         }
         drawRim(consumer, pose, frame, origin, mesh, thickness, rgb, light, overlay);
     }
 
-    /** One triangle of the sheet, submitted as a degenerate quad at one layer. */
+    /**
+     * One triangle of the sheet, submitted as a degenerate quad at one layer.
+     *
+     * @param flip emit the vertices in the opposite order, so the triangle
+     *             faces the other way; see {@code frontFacesWinding} in
+     *             {@link #drawSheet}
+     */
     private static void layer(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame, Vec3 origin,
                               List<Vertex> vertices, Triangle triangle, double offsetBias, Vec3 normal,
-                              int rgb, int light, int overlay) {
+                              boolean flip, int rgb, int light, int overlay) {
         Vertex v0 = vertices.get(triangle.i0());
         Vertex v1 = vertices.get(triangle.i1());
         Vertex v2 = vertices.get(triangle.i2());
+        if (flip) {
+            Vertex swap = v1;
+            v1 = v2;
+            v2 = swap;
+        }
         clothVertex(consumer, pose, frame, origin, v0, offsetBias, normal, rgb, light, overlay);
         clothVertex(consumer, pose, frame, origin, v1, offsetBias, normal, rgb, light, overlay);
         clothVertex(consumer, pose, frame, origin, v2, offsetBias, normal, rgb, light, overlay);
@@ -609,6 +664,12 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         // are identical on both layers, which collapsed the quad to a single
         // texel and smeared one column of cloth along the whole edge. Seen from
         // above, that edge is the part of the sail you look at.
+        // Used only to decide which way is "out" from the sheet: the outline
+        // is convex, so the centre is inside it. The normal's own sign cannot
+        // be trusted here because the controller's facing may have flipped it.
+        Vec3 sheetCentre = origin.add(frame.point(
+                (frame.minA() + frame.maxA()) * 0.5,
+                (frame.minB() + frame.maxB()) * 0.5, 0.0));
         double arc = 0.0;
         for (int i = 0; i < spokes; i++) {
             Vertex from = vertices.get(start + i);
@@ -620,8 +681,12 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             if (length < 1.0e-6) {
                 continue;
             }
-            // Outward in the plane: the edge crossed with the sheet normal.
+            // Outward in the plane: the edge crossed with the sheet normal,
+            // then turned around if that points back towards the middle.
             Vec3 normal = edge.cross(frame.normal()).normalize();
+            if (normal.dot(fromCentre.subtract(sheetCentre)) < 0.0) {
+                normal = normal.scale(-1.0);
+            }
             double repeat = textureBlocks();
             float u0 = (float) (arc / repeat);
             float u1 = (float) ((arc + length) / repeat);
@@ -629,15 +694,36 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
             // Across the thickness: the whole edge is 2 * thickness wide, and
             // that is how much of the canvas it should show, no more.
             float vBack = (float) (2.0 * thickness / repeat);
-            vertex(consumer, pose, fromCentre.add(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, u0, 0.0f);
-            vertex(consumer, pose, toCentre.add(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, u1, 0.0f);
-            vertex(consumer, pose, toCentre.subtract(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, u1, vBack);
-            vertex(consumer, pose, fromCentre.subtract(frame.normal().scale(thickness)), normal,
-                    rgb, light, overlay, u0, vBack);
+            Vec3 back = frame.normal().scale(-thickness);
+            Vec3 front = frame.normal().scale(thickness);
+            Vec3 a0 = fromCentre.add(front);
+            Vec3 a1 = toCentre.add(front);
+            Vec3 a2 = toCentre.add(back);
+            Vec3 a3 = fromCentre.add(back);
+            // Both windings: the strip is seen from outside the sheet on the
+            // near edge and from inside on the far one, and with culling on a
+            // single winding would make half the outline disappear. Exactly
+            // one of the two is rasterised per viewpoint, so this does not
+            // double the fragment cost.
+            rimQuad(consumer, pose, a0, a1, a2, a3, normal, u0, u1, 0.0f, vBack, rgb, light, overlay);
+            rimQuad(consumer, pose, a3, a2, a1, a0, normal, u0, u1, vBack, 0.0f, rgb, light, overlay);
         }
+    }
+
+    /**
+     * One rim quad in a given winding.
+     *
+     * <p>Called twice per segment with the corners reversed; see {@link
+     * #drawRim}. The UVs travel with their own corners, so the reversed copy
+     * still textures the strip the right way round.
+     */
+    private static void rimQuad(VertexConsumer consumer, PoseStack.Pose pose,
+                                Vec3 p0, Vec3 p1, Vec3 p2, Vec3 p3, Vec3 normal,
+                                float u0, float u1, float v0, float v1, int rgb, int light, int overlay) {
+        vertex(consumer, pose, p0, normal, rgb, light, overlay, u0, v0);
+        vertex(consumer, pose, p1, normal, rgb, light, overlay, u1, v0);
+        vertex(consumer, pose, p2, normal, rgb, light, overlay, u1, v1);
+        vertex(consumer, pose, p3, normal, rgb, light, overlay, u0, v1);
     }
 
     /** A mesh vertex in the space the pose stack is in. */
@@ -687,21 +773,24 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
 
         Vec3 front = frame.normal();
         Vec3 back = front.scale(-1.0);
+        Vec3 winding = frame.axis().cross(frame.down());
+        boolean frontFacesWinding = front.dot(winding) > 0.0;
         double bias = thickness + patternLift();
         int layers = Math.min(patterns.layers().size(), MAX_PATTERNS);
         for (int index = 0; index < layers; index++) {
             BannerPatternLayers.Layer layer = patterns.layers().get(index);
             // The sprite wrapper maps our [0, 1] UVs into the pattern's region
             // of the shared banner-pattern atlas; RenderType's texture is the
-            // atlas, not the individual file.
+            // atlas, not the individual file. Cutout, not NoCull, for the same
+            // reason as the cloth: the two layers already face opposite ways.
             VertexConsumer consumer = Sheets.getBannerMaterial(layer.pattern())
-                    .buffer(buffers, RenderType::entityCutoutNoCull);
+                    .buffer(buffers, RenderType::entityCutout);
             int rgb = layer.color().getTextureDiffuseColor();
             for (Triangle triangle : mesh.triangles()) {
                 patternTriangle(consumer, pose, frame, origin, mesh.vertices(), triangle, spanA, spanB,
-                        bias, front, rgb, light, overlay);
+                        bias, front, !frontFacesWinding, rgb, light, overlay);
                 patternTriangle(consumer, pose, frame, origin, mesh.vertices(), triangle, spanA, spanB,
-                        -bias, back, rgb, light, overlay);
+                        -bias, back, frontFacesWinding, rgb, light, overlay);
             }
         }
     }
@@ -710,10 +799,15 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static void patternTriangle(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
                                         Vec3 origin, List<Vertex> vertices, Triangle triangle,
                                         double spanA, double spanB, double offsetBias, Vec3 normal,
-                                        int rgb, int light, int overlay) {
+                                        boolean flip, int rgb, int light, int overlay) {
         Vertex v0 = vertices.get(triangle.i0());
         Vertex v1 = vertices.get(triangle.i1());
         Vertex v2 = vertices.get(triangle.i2());
+        if (flip) {
+            Vertex swap = v1;
+            v1 = v2;
+            v2 = swap;
+        }
         patternVertex(consumer, pose, frame, origin, v0, spanA, spanB, offsetBias, normal, rgb, light, overlay);
         patternVertex(consumer, pose, frame, origin, v1, spanA, spanB, offsetBias, normal, rgb, light, overlay);
         patternVertex(consumer, pose, frame, origin, v2, spanA, spanB, offsetBias, normal, rgb, light, overlay);
@@ -768,39 +862,67 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         box(consumer, pose, base, along, side, up, frame.normal(), UNDYED, light, overlay);
     }
 
+    /**
+     * A rectangular spar, drawn with per-face outward normals.
+     *
+     * <p>It shares the cloth's render type, which is culled, so every face has
+     * to be wound towards its own outside or it vanishes; the normal is the
+     * same face's outward direction, which also lights the square edges of a
+     * yard as edges instead of as one flat sail-facing surface.
+     */
     private static void box(VertexConsumer consumer, PoseStack.Pose pose, Vec3 base, Vec3 along, Vec3 side, Vec3 up,
                             Vec3 normal, int rgb, int light, int overlay) {
+        Vec3 twoSide = side.scale(2);
+        Vec3 twoUp = up.scale(2);
         Vec3 p000 = base.subtract(side).subtract(up);
         Vec3 p100 = p000.add(along);
-        Vec3 p010 = p000.add(side.scale(2));
-        Vec3 p110 = p100.add(side.scale(2));
-        Vec3 p001 = p000.add(up.scale(2));
-        Vec3 p101 = p100.add(up.scale(2));
-        Vec3 p011 = p010.add(up.scale(2));
-        Vec3 p111 = p110.add(up.scale(2));
+        Vec3 p010 = p000.add(twoSide);
+        Vec3 p110 = p100.add(twoSide);
+        Vec3 p001 = p000.add(twoUp);
+        Vec3 p101 = p100.add(twoUp);
+        Vec3 p011 = p010.add(twoUp);
+        Vec3 p111 = p110.add(twoUp);
 
-        quad(consumer, pose, p000, p100, p110, p010, normal, rgb, light, overlay);
-        quad(consumer, pose, p001, p011, p111, p101, normal, rgb, light, overlay);
-        quad(consumer, pose, p000, p001, p101, p100, normal, rgb, light, overlay);
-        quad(consumer, pose, p010, p110, p111, p011, normal, rgb, light, overlay);
-        quad(consumer, pose, p000, p010, p011, p001, normal, rgb, light, overlay);
-        quad(consumer, pose, p100, p101, p111, p110, normal, rgb, light, overlay);
+        Vec3 negUp = up.scale(-1.0);
+        Vec3 negSide = side.scale(-1.0);
+        Vec3 negAlong = along.scale(-1.0);
+        boxQuad(consumer, pose, p000, p100, p110, p010, negUp, normal, rgb, light, overlay);
+        boxQuad(consumer, pose, p001, p011, p111, p101, up, normal, rgb, light, overlay);
+        boxQuad(consumer, pose, p000, p001, p101, p100, negSide, normal, rgb, light, overlay);
+        boxQuad(consumer, pose, p010, p110, p111, p011, side, normal, rgb, light, overlay);
+        boxQuad(consumer, pose, p000, p010, p011, p001, negAlong, normal, rgb, light, overlay);
+        boxQuad(consumer, pose, p100, p101, p111, p110, along, normal, rgb, light, overlay);
+    }
+
+    /**
+     * One box face, wound so that its front side faces {@code outward}.
+     *
+     * @param outward direction the face should face; also its lighting normal.
+     *                It is not assumed to be normalised or even non-zero — the
+     *                fallback keeps a degenerate spar drawable.
+     */
+    private static void boxQuad(VertexConsumer consumer, PoseStack.Pose pose,
+                                Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 outward, Vec3 fallback,
+                                int rgb, int light, int overlay) {
+        Vec3 normal = outward.lengthSqr() > 1.0e-12 ? outward.normalize() : fallback;
+        Vec3 geometric = b.subtract(a).cross(c.subtract(a));
+        if (geometric.dot(normal) < 0.0) {
+            // Reverse the order, keeping each corner's own UV: a, d, c, b.
+            vertex(consumer, pose, a, normal, rgb, light, overlay, 0.0f, 0.0f);
+            vertex(consumer, pose, d, normal, rgb, light, overlay, 0.0f, 1.0f);
+            vertex(consumer, pose, c, normal, rgb, light, overlay, 1.0f, 1.0f);
+            vertex(consumer, pose, b, normal, rgb, light, overlay, 1.0f, 0.0f);
+        } else {
+            vertex(consumer, pose, a, normal, rgb, light, overlay, 0.0f, 0.0f);
+            vertex(consumer, pose, b, normal, rgb, light, overlay, 1.0f, 0.0f);
+            vertex(consumer, pose, c, normal, rgb, light, overlay, 1.0f, 1.0f);
+            vertex(consumer, pose, d, normal, rgb, light, overlay, 0.0f, 1.0f);
+        }
     }
 
     // ------------------------------------------------------------------
     // Vertex helpers
     // ------------------------------------------------------------------
-
-    /** Corner UVs of a box face, in the order {@link #quad} emits them. */
-    private static final float[][] QUAD_UV = {{0, 0}, {1, 0}, {1, 1}, {0, 1}};
-
-    private static void quad(VertexConsumer consumer, PoseStack.Pose pose,
-                             Vec3 a, Vec3 b, Vec3 c, Vec3 d, Vec3 normal, int rgb, int light, int overlay) {
-        vertex(consumer, pose, a, normal, rgb, light, overlay, QUAD_UV[0][0], QUAD_UV[0][1]);
-        vertex(consumer, pose, b, normal, rgb, light, overlay, QUAD_UV[1][0], QUAD_UV[1][1]);
-        vertex(consumer, pose, c, normal, rgb, light, overlay, QUAD_UV[2][0], QUAD_UV[2][1]);
-        vertex(consumer, pose, d, normal, rgb, light, overlay, QUAD_UV[3][0], QUAD_UV[3][1]);
-    }
 
     /**
      * One cloth vertex, with the texture coordinates the weave needs.

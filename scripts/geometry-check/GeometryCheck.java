@@ -132,6 +132,7 @@ public final class GeometryCheck {
         checkDetail();
         checkRouting(horizontal);
         checkEdgeBow();
+        checkClothShape();
         checkOffPlaneAnchor();
         checkLargeSail();
         checkYard();
@@ -250,7 +251,9 @@ public final class GeometryCheck {
         // Anchor corners are pinned exactly. A non-corner point may only sit
         // outside the hull by the bow of its own edge, and never along the
         // normal: the bow is in-plane.
-        double bow = maxEdgeBow(frame);
+        // A free outline point may sit outside the hull by its edge bow plus
+        // the gravity sag; both are per-edge caps, so use the largest pair.
+        double bow = maxOutlineDisplacement(frame);
         boolean outlineOnAnchors = true;
         int outlineStart = mesh.rings() * mesh.spokes();
         for (int i = outlineStart; i < mesh.vertices().size(); i++) {
@@ -262,7 +265,7 @@ public final class GeometryCheck {
                 break;
             }
         }
-        check("mesh: outline is the hull bowed by at most one edge bow", outlineOnAnchors, null);
+        check("mesh: outline is the hull bowed by at most bow plus gravity sag", outlineOnAnchors, null);
 
         // Furling pulls the cloth towards the yard: every point has to end up
         // between the yard line and half way down, never past it. Measured on a
@@ -352,6 +355,140 @@ public final class GeometryCheck {
     }
 
     /**
+     * Gravity sag (always on) and the optional edge billow.
+     *
+     * <p>Three things have to hold outside the game:
+     * <ul>
+     *   <li>a taut sheet is identical with or without the edge billow — both
+     *       are proportional to the belly, which is zero without slack;</li>
+     *   <li>a slack vertical sheet drops its foot by the gravity sag, on top of
+     *       its in-plane bow, without moving a corner;</li>
+     *   <li>the optional billow moves the edge along the normal (towards the
+     *       force) and leaves its in-plane position alone.</li>
+     * </ul>
+     * The sagged mesh must also remain a triangulation of its own outline.
+     */
+    private static void checkClothShape() {
+        List<Vec3> square = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 0));
+        Vec3 axis = new Vec3(1, 0, 0);
+        SailFrame taut = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 1.0));
+        SailFrame slack = SailGeometry.fit(axis, square, new SailGeometry.SailOptions(0, null, 2.0));
+        check("cloth shape: frames exist", taut != null && slack != null, null);
+        if (taut == null || slack == null) {
+            return;
+        }
+
+        Mesh tautPlain = clothMesh(taut, false);
+        Mesh tautBillow = clothMesh(taut, true);
+        check("cloth shape: a taut sheet ignores the edge billow",
+                sameOutline(tautPlain, tautBillow)
+                        && near(maxOffset(tautPlain), maxOffset(tautBillow)),
+                maxOffset(tautPlain) + " vs " + maxOffset(tautBillow));
+
+        Mesh plain = clothMesh(slack, false);
+        Mesh billow = clothMesh(slack, true);
+
+        // Gravity is always on. The foot midpoint sits lower than the hull by
+        // the in-plane bow of its own edge plus the gravity sag; compare
+        // against the formula rather than against another mesh.
+        double foot = lowestFreeOutline(slack, plain);
+        double bow = SailMesh.edgeBow(4.0, slack.bulge());
+        double sag = Math.min(SailMesh.GRAVITY_SAG_FRACTION * slack.bulge(),
+                SailMesh.GRAVITY_SAG_MAX_FRACTION * 4.0);
+        check("cloth shape: gravity plus edge bow drops the foot",
+                near(foot, slack.maxB() + bow + sag), foot + " vs " + (slack.maxB() + bow + sag));
+
+        // The billow is normal-only: the foot's (a, b) must not move.
+        double billowFoot = lowestFreeOutline(slack, billow);
+        check("cloth shape: edge billow does not move the foot in plane",
+                near(foot, billowFoot), foot + " vs " + billowFoot);
+        double billowAtEdge = highestOutlineOffset(billow) - highestOutlineOffset(plain);
+        check("cloth shape: edge billow pushes the edge towards the force",
+                billowAtEdge > 0.1, billowAtEdge);
+        check("cloth shape: the billow is capped by the edge length",
+                billowAtEdge <= SailMesh.EDGE_BILLOW_MAX_FRACTION * 4.0 + 1e-9, billowAtEdge);
+
+        boolean cornersHeld = true;
+        for (Point2 corner : slack.hull()) {
+            if (!outlineHasCorner(billow, corner)) {
+                cornersHeld = false;
+            }
+        }
+        check("cloth shape: neither effect moves an anchor corner", cornersHeld, null);
+
+        double covered = 0.0;
+        for (Triangle triangle : billow.triangles()) {
+            Vertex v0 = billow.vertices().get(triangle.i0());
+            Vertex v1 = billow.vertices().get(triangle.i1());
+            Vertex v2 = billow.vertices().get(triangle.i2());
+            covered += projectedArea(v0, v1, v2);
+        }
+        double outline = outlinePolygonArea(billow);
+        check("cloth shape: still a triangulation of its sagged outline",
+                Math.abs(covered - outline) < 1e-6 * Math.max(1.0, outline),
+                covered + " vs " + outline);
+    }
+
+    private static Mesh clothMesh(SailFrame frame, boolean edgeBillow) {
+        return SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR, SailMesh.HALF_THICKNESS,
+                SailMesh.Detail.DEFAULT, SailMesh.EDGE_BOW_FRACTION,
+                SailMesh.EDGE_BOW_MAX_FRACTION, edgeBillow);
+    }
+
+    /** The largest b among the outline points that are not anchor corners. */
+    private static double lowestFreeOutline(SailFrame frame, Mesh mesh) {
+        double lowest = -Double.MAX_VALUE;
+        int start = mesh.rings() * mesh.spokes();
+        for (int i = start; i < mesh.vertices().size(); i++) {
+            Vertex vertex = mesh.vertices().get(i);
+            if (!isHullCorner(frame, vertex.a(), vertex.b())) {
+                lowest = Math.max(lowest, vertex.b());
+            }
+        }
+        return lowest;
+    }
+
+    /** Do two meshes have the same outline ring, point for point? */
+    private static boolean sameOutline(Mesh first, Mesh second) {
+        if (first.vertices().size() != second.vertices().size()) {
+            return false;
+        }
+        int start = first.rings() * first.spokes();
+        for (int i = start; i < first.vertices().size(); i++) {
+            Vertex a = first.vertices().get(i);
+            Vertex b = second.vertices().get(i);
+            if (Math.abs(a.a() - b.a()) > 1e-9 || Math.abs(a.b() - b.b()) > 1e-9) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Largest absolute normal offset anywhere in the mesh. */
+    private static double maxOffset(Mesh mesh) {
+        double max = 0.0;
+        for (Vertex vertex : mesh.vertices()) {
+            max = Math.max(max, Math.abs(vertex.offset()));
+        }
+        return max;
+    }
+
+    /**
+     * Largest signed normal offset on the outline ring. Positive means the
+     * edge has left the plane towards the force; the plain build is zero.
+     */
+    private static double highestOutlineOffset(Mesh mesh) {
+        double highest = 0.0;
+        int start = mesh.rings() * mesh.spokes();
+        for (int i = start; i < mesh.vertices().size(); i++) {
+            highest = Math.max(highest, mesh.vertices().get(i).offset());
+        }
+        return highest;
+    }
+
+    /**
      * A vertex that lands inside a solid block must be pushed out along the
      * normal, and the outline must do it too — except at the anchor corners.
      *
@@ -410,7 +547,7 @@ public final class GeometryCheck {
         int cornersMoved = 0;
         int edgeRouted = 0;
         boolean outlineOnHull = true;
-        double bow = maxEdgeBow(frame);
+        double bow = maxOutlineDisplacement(frame);
         for (int i = outlineStart; i < routed.vertices().size(); i++) {
             Vertex vertex = routed.vertices().get(i);
             boolean corner = isHullCorner(frame, vertex.a(), vertex.b());
@@ -852,6 +989,32 @@ public final class GeometryCheck {
             }
             double length = Math.hypot(to.x() - from.x(), to.y() - from.y());
             max = Math.max(max, SailMesh.edgeBow(length, frame.bulge()));
+        }
+        return max;
+    }
+
+    /**
+     * Largest in-plane displacement of a free outline point: its edge bow plus
+     * the gravity sag. Both are capped per edge, so this is the per-edge
+     * maximum rather than one global constant. Full unfurl only; the checks
+     * that use it build at {@code unfurl = 1}.
+     */
+    private static double maxOutlineDisplacement(SailFrame frame) {
+        List<Point2> hull = frame.hull();
+        double belly = frame.bulge();
+        double max = 0.0;
+        for (int i = 0; i < hull.size(); i++) {
+            Point2 from = hull.get(i);
+            Point2 to = hull.get((i + 1) % hull.size());
+            boolean onYard = Math.abs(from.y() - frame.minB()) < 1e-9
+                    && Math.abs(to.y() - frame.minB()) < 1e-9;
+            if (onYard) {
+                continue;
+            }
+            double length = Math.hypot(to.x() - from.x(), to.y() - from.y());
+            double sag = Math.min(SailMesh.GRAVITY_SAG_FRACTION * belly,
+                    SailMesh.GRAVITY_SAG_MAX_FRACTION * length);
+            max = Math.max(max, SailMesh.edgeBow(length, belly) + sag);
         }
         return max;
     }
