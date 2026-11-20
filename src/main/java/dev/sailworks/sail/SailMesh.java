@@ -734,11 +734,16 @@ public final class SailMesh {
                     ? 0.0
                     : Math.min(GRAVITY_SAG_FRACTION * slack,
                             GRAVITY_SAG_MAX_FRACTION * length);
-            double alongA = length < 1.0e-12 ? 0.0 : dx / length;
-            double alongB = length < 1.0e-12 ? 0.0 : dy / length;
-            double parallel = gravityA * alongA + gravityB * alongB;
-            double sagA = (gravityA - parallel * alongA) * sag;
-            double sagB = (gravityB - parallel * alongB) * sag;
+            // Gravity sag, projected onto the edge's outward normal and clamped
+            // to the outward side. A full perpendicular projection can point
+            // into the sheet on a slanted leech; the outline then becomes
+            // concave, and the fan from the centre folds over it — which is
+            // what large cloth used to show as a dent in the canvas. The part
+            // that reads as a droop is the outward part.
+            double gravityOut = gravityA * outA + gravityB * outB;
+            double outwardSag = Math.max(0.0, gravityOut) * sag;
+            double sagA = outA * outwardSag;
+            double sagB = outB * outwardSag;
             // Optional out-of-plane billow towards the force (+normal). Same
             // sin profile, so it is zero at both corners too.
             double billowAmount = edgeBillow && !onYard && length > 1.0e-12

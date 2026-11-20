@@ -134,6 +134,7 @@ public final class GeometryCheck {
         checkEdgeBow();
         checkClothShape();
         checkGravityAgainstBlocks();
+        checkSlantedSag();
         checkOffPlaneAnchor();
         checkLargeSail();
         checkYard();
@@ -486,6 +487,57 @@ public final class GeometryCheck {
             }
         }
         check("gravity block: corners still touch their anchors", cornersHeld, null);
+    }
+
+    /**
+     * Large cloth on a slanted leech must keep the outline convex.
+     *
+     * <p>The sag used to keep the full perpendicular component of gravity. On
+     * a slanted edge that component points into the sheet, so a slack sail's
+     * leech bowed inward; the fan from the centre folds over that edge, which
+     * is what a large cloth amount showed as a dent in the canvas. Only the
+     * outward half of the gravity may move the edge.
+     */
+    private static void checkSlantedSag() {
+        List<Vec3> trapezoid = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-3, -3, 0), new Vec3(3, -3, 0));
+        SailFrame slack = SailGeometry.fit(new Vec3(1, 0, 0), trapezoid,
+                new SailGeometry.SailOptions(0, null, 2.0));
+        check("slanted sag: frame exists", slack != null, null);
+        if (slack == null) {
+            return;
+        }
+        Mesh mesh = SailMesh.build(slack, 1.0f, SailMesh.OPEN_AIR, SailMesh.HALF_THICKNESS,
+                SailMesh.Detail.DEFAULT, 0.35, 0.15, false);
+
+        int start = mesh.rings() * mesh.spokes();
+        int n = mesh.spokes();
+        boolean convex = true;
+        for (int i = 0; i < n; i++) {
+            Vertex a = mesh.vertices().get(start + i);
+            Vertex b = mesh.vertices().get(start + (i + 1) % n);
+            Vertex c = mesh.vertices().get(start + (i + 2) % n);
+            double cross = (b.a() - a.a()) * (c.b() - b.b())
+                    - (b.b() - a.b()) * (c.a() - b.a());
+            if (cross < -1.0e-9) {
+                convex = false;
+                break;
+            }
+        }
+        check("slanted sag: the outline stays convex", convex, null);
+
+        double covered = 0.0;
+        for (Triangle triangle : mesh.triangles()) {
+            Vertex v0 = mesh.vertices().get(triangle.i0());
+            Vertex v1 = mesh.vertices().get(triangle.i1());
+            Vertex v2 = mesh.vertices().get(triangle.i2());
+            covered += projectedArea(v0, v1, v2);
+        }
+        double outline = outlinePolygonArea(mesh);
+        check("slanted sag: the fan still tiles the outline",
+                Math.abs(covered - outline) < 1.0e-6 * Math.max(1.0, outline),
+                covered + " vs " + outline);
     }
 
     /** The largest b among the outline points that are not anchor corners. */
