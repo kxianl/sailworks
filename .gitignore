@@ -21,3 +21,7 @@ Thumbs.db
 
 # Screenshots dropped in for bug reports
 *.png
+
+# Third-party mods downloaded by hand for the dev client (Ponderer)
+ponderer-*.jar
+pondererlib-*.jar
