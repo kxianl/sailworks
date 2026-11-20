@@ -134,6 +134,7 @@ public final class GeometryCheck {
         checkEdgeBow();
         checkClothShape();
         checkGravityAgainstBlocks();
+        checkNoFlipRouting();
         checkSlantedSag();
         checkOffPlaneAnchor();
         checkLargeSail();
@@ -487,6 +488,48 @@ public final class GeometryCheck {
             }
         }
         check("gravity block: corners still touch their anchors", cornersHeld, null);
+    }
+
+    /**
+     * A blocked belly must not flip to the other side of the sail plane.
+     *
+     * <p>Routing used to try the opposite side when the billowing side was
+     * walled in. A single vertex crossing the plane is a dent on one face and
+     * a spike on the other; at a large cloth amount a whole patch could do it.
+     * The cloth may flatten against the obstacle instead.
+     */
+    private static void checkNoFlipRouting() {
+        List<Vec3> square = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 0));
+        SailFrame slack = SailGeometry.fit(new Vec3(1, 0, 0), square,
+                new SailGeometry.SailOptions(0, null, 2.0));
+        check("routing flip: frame exists", slack != null, null);
+        if (slack == null) {
+            return;
+        }
+        // A block in front of the middle of the sheet, tall enough that going
+        // over it is not an option within MAX_ROUTE.
+        SailMesh.SolidQuery patch = point -> point.z < -0.3
+                && Math.abs(point.x) < 0.5 && point.y < -1.0 && point.y > -2.0;
+        Mesh mesh = SailMesh.build(slack, 1.0f, patch, SailMesh.HALF_THICKNESS,
+                SailMesh.Detail.DEFAULT, 0.35, 0.15, false);
+
+        int flipped = 0;
+        int inside = 0;
+        for (Vertex vertex : mesh.vertices()) {
+            if (vertex.offset() < -1.0e-9) {
+                flipped++;
+            }
+            for (int side = -1; side <= 1; side += 2) {
+                if (patch.isSolid(slack.point(vertex.a(), vertex.b(),
+                        vertex.offset() + side * SailMesh.HALF_THICKNESS))) {
+                    inside++;
+                }
+            }
+        }
+        check("routing flip: no vertex crosses the sail plane", flipped == 0, flipped);
+        check("routing flip: the pressed patch still clears the block", inside == 0, inside);
     }
 
     /**

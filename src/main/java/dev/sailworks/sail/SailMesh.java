@@ -229,6 +229,14 @@ public final class SailMesh {
     private static final int DILATE_PASSES = 16;
 
     /**
+     * Passes used to round off the rim of a patch pressed against a block.
+     *
+     * <p>Lower-only and arithmetic-only; the routing pass that follows restores
+     * clearance, so this can be cheap enough to run on every rebuild.
+     */
+    private static final int PRESS_PASSES = 8;
+
+    /**
      * How much a free hull edge bows outward when the cloth is slack.
      *
      * <p>Unit: the sagitta at the edge midpoint, as a fraction of the belly
@@ -597,15 +605,28 @@ public final class SailMesh {
         // the first routing pass: a snapshot taken afterwards already contains
         // the detour, which is exactly the part the dilation is meant to see.
         double[] bellyOnly = offset.clone();
-        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
+        boolean routed = route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
         smooth(offset, spokes, rings);
         // The relaxation can drag a vertex back into the block it had just been
         // pushed out of, so routing runs once more, afterwards.
-        route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
+        routed |= route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
+        // A patch pressed flat against a block has a one-cell step at its rim,
+        // which at a large cloth amount reads as a dent. Spread that step into
+        // a shallow dimple, then route once more so the lowering cannot leave
+        // cloth inside the block.
+        if (routed) {
+            press(offset, spokes, rings, pinned);
+            route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
+        }
         // Finally a detour is spread out until it is a bow rather than a spike.
         // This runs after the last routing pass, so it may only *raise*
         // offsets: anything it raises was already in air.
         dilate(offset, bellyOnly, spokes, rings, pinned);
+        if (routed) {
+            // dilate can raise a pressed (lowered) vertex through a neighbour's
+            // detour, so clearance is restored once more.
+            route(frame, a, b, offset, spokes, rings, pinned, solid, thickness, probe);
+        }
 
         List<Vertex> vertices = new ArrayList<>(rows * spokes);
         for (int k = 0; k < rows * spokes; k++) {
@@ -845,9 +866,10 @@ public final class SailMesh {
      * crosses the edge the cloth should bow around it rather than run straight
      * through it. Only the corners have to touch their block exactly.
      */
-    private static void route(SailFrame frame, double[] a, double[] b, double[] offset,
-                              int spokes, int rings, boolean[] pinned, SolidQuery solid,
-                              double thickness, double probe) {
+    private static boolean route(SailFrame frame, double[] a, double[] b, double[] offset,
+                                 int spokes, int rings, boolean[] pinned, SolidQuery solid,
+                                 double thickness, double probe) {
+        boolean moved = false;
         for (int r = 0; r <= rings; r++) {
             boolean outline = r == rings;
             for (int i = 0; i < spokes; i++) {
@@ -855,53 +877,95 @@ public final class SailMesh {
                     continue;
                 }
                 int k = r * spokes + i;
-                offset[k] = routeOne(frame, a[k], b[k], offset[k], solid, thickness, probe);
+                double routed = routeOne(frame, a[k], b[k], offset[k], solid, thickness, probe);
+                if (Math.abs(routed - offset[k]) > 1.0e-9) {
+                    moved = true;
+                }
+                offset[k] = routed;
             }
         }
+        return moved;
     }
 
     /**
-     * Returns the nearest normal offset at which the whole sheet thickness
-     * clears every block.
+     * Returns the nearest normal offset, on the <em>same side of the sail
+     * plane</em>, at which the whole sheet thickness clears every block.
      *
-     * <p>Both sides are tried, starting with the side the vertex already
-     * billows towards, so the cloth routes around an obstacle the way a rope
-     * does: over the nearer face rather than through the block. The step is
-     * deliberately small: a coarse step lands the vertex wherever the first
-     * free sample happened to be, which makes the cloth hug obstacles in
-     * visible stair-steps.
+     * <p>Staying on the same side is the important part. The old search also
+     * tried the opposite side, so a belly pressed into a block could flip that
+     * vertex through the plane: at a large cloth amount the patch showed as a
+     * dent on one face and a spike on the other. Cloth is a surface, not a
+     * rope; it may be pressed flat against an obstacle, but it does not jump
+     * to the other side of itself.
+     *
+     * <p>Order: outward first (over the obstacle, the way the cloth was
+     * already billowing), then inward towards the sail plane (pressed flat
+     * against it). A vertex that cannot escape either way stays where the
+     * cloth put it.
      */
     private static double routeOne(SailFrame frame, double a, double b, double offset, SolidQuery solid,
                                    double thickness, double probe) {
         if (fits(frame, a, b, offset, solid, thickness, probe)) {
             return offset;
         }
-        double preferred = offset >= 0.0 ? 1.0 : -1.0;
-        for (double step = COARSE_STEP; step <= MAX_ROUTE + 1.0e-9; step += COARSE_STEP) {
-            for (int side = 0; side < 2; side++) {
-                // The billow side first, then the other one: cloth goes over
-                // the nearer face of an obstacle, the way a rope does.
-                double direction = (side == 0 ? 1.0 : -1.0) * preferred;
-                double coarse = direction * step;
-                if (!fits(frame, a, b, offset + coarse, solid, thickness, probe)) {
-                    continue;
-                }
-                // Back off towards the block until it would be hit, so the
-                // vertex lands just clear of it instead of a quarter block away.
-                double refined = coarse;
-                for (double back = ROUTE_STEP; back < COARSE_STEP; back += ROUTE_STEP) {
-                    double closer = coarse - Math.signum(coarse) * back;
-                    if (!fits(frame, a, b, offset + closer, solid, thickness, probe)) {
-                        break;
-                    }
-                    refined = closer;
-                }
-                return offset + refined + direction * ROUTE_MARGIN;
-            }
+        double side = offset >= 0.0 ? 1.0 : -1.0;
+        double outward = findFreeOffset(frame, a, b, offset, side, solid, thickness, probe);
+        if (!Double.isNaN(outward)) {
+            return outward;
         }
-        // Enclosed on both sides: leave the vertex where the cloth put it. The
-        // cloth will be hidden inside the block, which is the honest result.
+        double inward = findFreeOffset(frame, a, b, offset, -side, solid, thickness, probe);
+        if (!Double.isNaN(inward)) {
+            return inward;
+        }
+        // Enclosed on both sides of this half: leave the vertex where the cloth
+        // put it. The cloth will be hidden inside the block, which is the
+        // honest result.
         return offset;
+    }
+
+    /**
+     * Searches one direction from {@code offset}, stopping before the plane.
+     *
+     * @param direction {@code +1} or {@code -1} along the sail normal
+     * @return the offset just clear of the first obstacle, or {@link Double#NaN}
+     *         when that half has no free position within {@link #MAX_ROUTE}
+     */
+    private static double findFreeOffset(SailFrame frame, double a, double b, double offset,
+                                         double direction, SolidQuery solid, double thickness, double probe) {
+        double side = offset >= 0.0 ? 1.0 : -1.0;
+        for (double step = COARSE_STEP; step <= MAX_ROUTE + 1.0e-9; step += COARSE_STEP) {
+            double coarse = direction * step;
+            double candidate = offset + coarse;
+            if (candidate * side < 0.0) {
+                // This direction crosses the sail plane; the other half of the
+                // sheet's own thickness is not a place this vertex can go.
+                return Double.NaN;
+            }
+            if (!fits(frame, a, b, candidate, solid, thickness, probe)) {
+                continue;
+            }
+            // Back off towards the block until it would be hit, so the vertex
+            // lands just clear of it instead of a quarter block away.
+            double refined = coarse;
+            for (double back = ROUTE_STEP; back < COARSE_STEP; back += ROUTE_STEP) {
+                double closer = coarse - Math.signum(coarse) * back;
+                if ((offset + closer) * side < 0.0) {
+                    break;
+                }
+                if (!fits(frame, a, b, offset + closer, solid, thickness, probe)) {
+                    break;
+                }
+                refined = closer;
+            }
+            double result = offset + refined + direction * ROUTE_MARGIN;
+            if (result * side < 0.0) {
+                // The air margin would carry the vertex through the plane; the
+                // refined position itself was already free.
+                result = offset + refined;
+            }
+            return result;
+        }
+        return Double.NaN;
     }
 
     /**
@@ -1047,6 +1111,52 @@ public final class SailMesh {
         }
         for (int k = 0; k < count; k++) {
             offset[k] = belly[k] + detour[k];
+        }
+    }
+
+    /**
+     * Spreads a pressed-flat patch into a shallow dimple.
+     *
+     * <p>Routing that flattens a blocked vertex leaves its free neighbours at
+     * the full belly, which is a one-cell step; at a large cloth amount that
+     * step reads as a dent at the rim of the obstacle. Lowering a vertex
+     * towards its neighbours' average, never raising it, rounds that rim off.
+     * Clearance is restored by the routing pass that follows, so this pass
+     * does not test blocks itself.
+     */
+    private static void press(double[] offset, int spokes, int rings, boolean[] pinned) {
+        double[] next = offset.clone();
+        for (int pass = 0; pass < PRESS_PASSES; pass++) {
+            for (int r = 0; r <= rings; r++) {
+                boolean outline = r == rings;
+                for (int i = 0; i < spokes; i++) {
+                    if (outline && pinned[i]) {
+                        continue;
+                    }
+                    int k = r * spokes + i;
+                    int inward = r == 0 ? k : (r - 1) * spokes + i;
+                    int outward = r == rings ? k : (r + 1) * spokes + i;
+                    int left = r * spokes + (i + spokes - 1) % spokes;
+                    int right = r * spokes + (i + 1) % spokes;
+                    double average;
+                    if (outline) {
+                        average = (2.0 * offset[k] + offset[left] + offset[right]) / 4.0;
+                    } else {
+                        average = (4.0 * offset[k] + 2.0 * (offset[left] + offset[right])
+                                + offset[inward] + offset[outward]) / 10.0;
+                    }
+                    next[k] = Math.min(offset[k], average);
+                }
+            }
+            System.arraycopy(next, 0, offset, 0, offset.length);
+            // Ring 0 is one point repeated per spoke; keep the copies equal.
+            double centre = Double.MAX_VALUE;
+            for (int i = 0; i < spokes; i++) {
+                centre = Math.min(centre, offset[i]);
+            }
+            for (int i = 0; i < spokes; i++) {
+                offset[i] = centre;
+            }
         }
     }
 
