@@ -492,7 +492,7 @@ public final class SailMesh {
         double centreB;
         double maxRadius;
         for (int attempt = 0; ; attempt++) {
-            subdivided = subdivide(frame, hull, frame.hullOffsets(), cell, belly, yard,
+            subdivided = subdivide(frame, hull, frame.hullOffsets(), cell, belly, unfurl, yard,
                     edgeBowSlackFraction, edgeBowMaxFraction, gravityA, gravityB, edgeBillow,
                     solid, thickness);
             outline = subdivided.points();
@@ -701,6 +701,7 @@ public final class SailMesh {
      * bows along the sail normal, towards the force direction.
      *
      * @param slack belly depth at this unfurl, blocks; 0 gives straight edges
+     * @param unfurl 0 = furled, 1 = full; scales the anchor offsets
      * @param yardB b of the yard line (the frame's {@code minB}), blocks
      * @param slackFraction sagitta as a fraction of {@code slack}, dimensionless
      * @param maxLengthFraction cap as a fraction of the edge length, dimensionless
@@ -712,7 +713,7 @@ public final class SailMesh {
      * @param thickness half the sheet thickness, blocks; both faces are tested
      */
     private static Subdivided subdivide(SailFrame frame, List<Point2> hull, List<Double> hullOffsets,
-                                        double target, double slack, double yardB,
+                                        double target, double slack, float unfurl, double yardB,
                                         double slackFraction, double maxLengthFraction,
                                         double gravityA, double gravityB, boolean edgeBillow,
                                         SolidQuery solid, double thickness) {
@@ -797,6 +798,12 @@ public final class SailMesh {
                 scale[i] = 1.0;
                 continue;
             }
+            // Where the edge actually sits along the normal at this unfurl.
+            // The clamp has to test that position, not the sail plane: when
+            // the cloth bulges out of the plane far enough to clear the block,
+            // the in-plane move is free again and the clamp must release,
+            // instead of pinning the edge for as long as the block exists.
+            double normalOffset = base.get(i) * unfurl + billow.get(i);
             // March out from the straight edge and stop before the first
             // blocked sample, so the cloth hangs on top of a deck instead of
             // sagging through it. Sixteen steps over the displacement is far
@@ -804,7 +811,8 @@ public final class SailMesh {
             double found = 1.0;
             for (int step = 1; step <= 16; step++) {
                 double s = (double) step / 16.0;
-                if (pointBlocked(frame, baseX.get(i) + dA * s, baseY.get(i) + dB * s, solid, thickness)) {
+                if (pointBlocked(frame, baseX.get(i) + dA * s, baseY.get(i) + dB * s,
+                        normalOffset, solid, thickness)) {
                     found = (double) (step - 1) / 16.0;
                     break;
                 }
@@ -845,16 +853,18 @@ public final class SailMesh {
 
     /**
      * True when either face of the sheet would be inside a block at this
-     * in-plane point.
+     * in-plane point and normal offset.
      *
      * <p>A two-point test, not the 3x3 probe the routing uses: this only has
      * to stop an in-plane move, and the routing still samples the surface
-     * afterwards.
+     * afterwards. {@code normalOffset} is where the cloth actually sits: an
+     * edge that has billowed clear of a block must not stay clamped to the
+     * plane by that block.
      */
-    private static boolean pointBlocked(SailFrame frame, double a, double b,
+    private static boolean pointBlocked(SailFrame frame, double a, double b, double normalOffset,
                                         SolidQuery solid, double thickness) {
-        return solid.isSolid(frame.point(a, b, thickness))
-                || solid.isSolid(frame.point(a, b, -thickness));
+        return solid.isSolid(frame.point(a, b, normalOffset + thickness))
+                || solid.isSolid(frame.point(a, b, normalOffset - thickness));
     }
 
     /**

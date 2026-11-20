@@ -134,6 +134,7 @@ public final class GeometryCheck {
         checkEdgeBow();
         checkClothShape();
         checkGravityAgainstBlocks();
+        checkClampRelease();
         checkNoFlipRouting();
         checkSlantedSag();
         checkOffPlaneAnchor();
@@ -488,6 +489,48 @@ public final class GeometryCheck {
             }
         }
         check("gravity block: corners still touch their anchors", cornersHeld, null);
+    }
+
+    /**
+     * The in-plane clamp must release when the cloth has billowed clear of the
+     * block.
+     *
+     * <p>This is the case at a large cloth amount: a block beside the lower
+     * edge used to keep the edge pinned no matter how far the belly bulged out
+     * of the sail plane. The clamp now tests the cloth's actual normal offset,
+     * so once the billow itself clears the block the edge is free to bow and
+     * sag again.
+     */
+    private static void checkClampRelease() {
+        List<Vec3> square = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 0));
+        SailFrame slack = SailGeometry.fit(new Vec3(1, 0, 0), square,
+                new SailGeometry.SailOptions(0, null, 2.0));
+        check("clamp release: frame exists", slack != null, null);
+        if (slack == null) {
+            return;
+        }
+        // A slab below the anchor line, thin in the normal direction: the
+        // unbillowed edge runs into it, the billowed edge passes clear.
+        SailMesh.SolidQuery slab = point -> point.y < -3.5
+                && point.z > -0.1 && point.z < 0.1;
+        Mesh plain = SailMesh.build(slack, 1.0f, slab, SailMesh.HALF_THICKNESS,
+                SailMesh.Detail.DEFAULT, 0.35, 0.15, false);
+        Mesh billowed = SailMesh.build(slack, 1.0f, slab, SailMesh.HALF_THICKNESS,
+                SailMesh.Detail.DEFAULT, 0.35, 0.15, true);
+
+        double plainFoot = lowestFreeOutline(slack, plain);
+        double billowedFoot = lowestFreeOutline(slack, billowed);
+        check("clamp release: a billowed edge is not still pinned by the block",
+                billowedFoot > plainFoot + 0.2, plainFoot + " vs " + billowedFoot);
+
+        double bow = SailMesh.edgeBow(4.0, slack.bulge());
+        double sag = Math.min(SailMesh.GRAVITY_SAG_FRACTION * slack.bulge(),
+                SailMesh.GRAVITY_SAG_MAX_FRACTION * 4.0);
+        check("clamp release: the clear edge reaches its full sag",
+                near(billowedFoot, slack.maxB() + bow + sag),
+                billowedFoot + " vs " + (slack.maxB() + bow + sag));
     }
 
     /**
