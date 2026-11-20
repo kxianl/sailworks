@@ -181,6 +181,28 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
     private static final double ARROW_DISTANCE = 24.0;
 
     /**
+     * How much of a furled roll's cross-section is cloth rather than air.
+     *
+     * <p>A rolled sail is folded, not solid, so its bundle is much thinner
+     * than the volume of the cloth would suggest. 0.2 is an uncalibrated feel
+     * value: it puts a 4x3 sail at roughly the old 0.1-block radius and lets a
+     * 10x10 sail reach the cap below.
+     */
+    private static final double ROLL_PACKING = 0.2;
+
+    /**
+     * Largest roll radius, blocks.
+     *
+     * <p>The request was for the bundle to follow area, thickness and cloth
+     * but not to become a barrel. 0.18 blocks (a 0.36-block bundle) is about
+     * four times the yard's own radius and reads as a heavy furled sail.
+     */
+    private static final double ROLL_MAX_RADIUS = 0.18;
+
+    /** Smallest roll radius, blocks; keeps a tiny furled sail visible. */
+    private static final double ROLL_MIN_RADIUS = 0.04;
+
+    /**
      * Mesh cache, one entry per controller.
      *
      * <p>A block entity renderer is a singleton shared by every controller in
@@ -306,7 +328,8 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
         VertexConsumer consumer = buffers.getBuffer(RenderType.entityCutout(CLOTH));
 
         if (unfurl < MIN_VISIBLE_UNFURL || mesh.isEmpty()) {
-            drawRoll(consumer, pose, frame, origin, be.getDyeColor(), be.getCloth(), packedLight, packedOverlay);
+            drawRoll(consumer, pose, frame, origin, be.getDyeColor(), be.getCloth(), thickness,
+                    packedLight, packedOverlay);
             return;
         }
 
@@ -839,14 +862,24 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
      * stretching out to the widest anchor.
      */
     private static void drawRoll(VertexConsumer consumer, PoseStack.Pose pose, SailFrame frame,
-                                 Vec3 origin, DyeColor dye, float cloth, int light, int overlay) {
+                                 Vec3 origin, DyeColor dye, float cloth, float halfThickness,
+                                 int light, int overlay) {
         int rgb = dye == null ? UNDYED : dye.getTextureDiffuseColor();
         Vec3 base = origin.add(frame.point(frame.yardMinA(), frame.minB(), 0.0));
         Vec3 along = frame.axis().scale(frame.yardLength());
-        // A rolled sail is only as fat as the cloth on it: the same area factor
-        // that makes the sheet belly makes the bundle thick (as its square root,
-        // because the cross-section is what grows).
-        double radius = 0.09 * Math.sqrt(Math.max(0.5, cloth));
+        // How fat the bundle is: the cloth's volume rolled onto the yard.
+        // Area x sheet thickness is the volume; `cloth` is the multiple of the
+        // outline area actually carried, so slack adds to it. Spreading that
+        // over the yard length gives a cross-section, and the radius is its
+        // square root because cross-section (not diameter) is what volume
+        // grows. The packing factor says a rolled sail is folded, not solid,
+        // and the cap keeps a big sail from becoming a barrel.
+        double sheetThickness = 2.0 * halfThickness;
+        double yard = Math.max(0.5, frame.yardLength());
+        double volume = Math.max(0.5, cloth) * frame.area() * sheetThickness;
+        double crossSection = volume / yard * ROLL_PACKING;
+        double radius = Math.sqrt(crossSection / Math.PI);
+        radius = Math.max(ROLL_MIN_RADIUS, Math.min(ROLL_MAX_RADIUS, radius));
         Vec3 side = frame.down().scale(radius);
         Vec3 up = frame.normal().scale(radius);
         box(consumer, pose, base, along, side, up, frame.normal(), rgb, light, overlay);
