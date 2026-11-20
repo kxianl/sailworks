@@ -133,6 +133,7 @@ public final class GeometryCheck {
         checkRouting(horizontal);
         checkEdgeBow();
         checkClothShape();
+        checkGravityAgainstBlocks();
         checkOffPlaneAnchor();
         checkLargeSail();
         checkYard();
@@ -435,6 +436,56 @@ public final class GeometryCheck {
         return SailMesh.build(frame, 1.0f, SailMesh.OPEN_AIR, SailMesh.HALF_THICKNESS,
                 SailMesh.Detail.DEFAULT, SailMesh.EDGE_BOW_FRACTION,
                 SailMesh.EDGE_BOW_MAX_FRACTION, edgeBillow);
+    }
+
+    /**
+     * Gravity sag must stop at an in-plane obstacle.
+     *
+     * <p>Routing only moves cloth along the sail normal, so a slack foot
+     * sagging into a deck used to be pushed sideways off the sail plane — a
+     * visible flap that also broke the surface — or left inside the block when
+     * the deck was wider than MAX_ROUTE. The in-plane displacement has to be
+     * clamped before routing runs.
+     */
+    private static void checkGravityAgainstBlocks() {
+        List<Vec3> square = List.of(
+                new Vec3(-2, 0, 0), new Vec3(2, 0, 0),
+                new Vec3(-2, -3, 0), new Vec3(2, -3, 0));
+        SailFrame slack = SailGeometry.fit(new Vec3(1, 0, 0), square,
+                new SailGeometry.SailOptions(0, null, 2.0));
+        check("gravity block: frame exists", slack != null, null);
+        if (slack == null) {
+            return;
+        }
+
+        // A deck whose top face is half a block below the anchor line. Without
+        // the clamp the foot's full sag would put it at b ~= 4.4, far inside.
+        SailMesh.SolidQuery deck = point -> point.y < -3.5;
+        Mesh mesh = SailMesh.build(slack, 1.0f, deck, SailMesh.HALF_THICKNESS,
+                SailMesh.Detail.DEFAULT, SailMesh.EDGE_BOW_FRACTION,
+                SailMesh.EDGE_BOW_MAX_FRACTION, false);
+
+        int inside = 0;
+        for (Vertex vertex : mesh.vertices()) {
+            for (int side = -1; side <= 1; side += 2) {
+                if (deck.isSolid(slack.point(vertex.a(), vertex.b(),
+                        vertex.offset() + side * SailMesh.HALF_THICKNESS))) {
+                    inside++;
+                }
+            }
+        }
+        check("gravity block: the sag stops on the deck", inside == 0, inside);
+
+        double foot = lowestFreeOutline(slack, mesh);
+        check("gravity block: the free foot stays above the deck", foot < 3.5, foot);
+
+        boolean cornersHeld = true;
+        for (Point2 corner : slack.hull()) {
+            if (!outlineHasCorner(mesh, corner)) {
+                cornersHeld = false;
+            }
+        }
+        check("gravity block: corners still touch their anchors", cornersHeld, null);
     }
 
     /** The largest b among the outline points that are not anchor corners. */

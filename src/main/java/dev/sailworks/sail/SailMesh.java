@@ -484,8 +484,9 @@ public final class SailMesh {
         double centreB;
         double maxRadius;
         for (int attempt = 0; ; attempt++) {
-            subdivided = subdivide(hull, frame.hullOffsets(), cell, belly, yard,
-                    edgeBowSlackFraction, edgeBowMaxFraction, gravityA, gravityB, edgeBillow);
+            subdivided = subdivide(frame, hull, frame.hullOffsets(), cell, belly, yard,
+                    edgeBowSlackFraction, edgeBowMaxFraction, gravityA, gravityB, edgeBillow,
+                    solid, thickness);
             outline = subdivided.points();
             pinned = subdivided.pinned();
             base = subdivided.base();
@@ -685,13 +686,25 @@ public final class SailMesh {
      * @param gravityA in-plane gravity along the yard, dimensionless; 0 = no sag
      * @param gravityB in-plane gravity away from the yard, dimensionless
      * @param edgeBillow whether free edges also bow towards the force direction
+     * @param solid block test used to stop an in-plane move before it enters a
+     *              block; {@link #OPEN_AIR} when there is no world
+     * @param thickness half the sheet thickness, blocks; both faces are tested
      */
-    private static Subdivided subdivide(List<Point2> hull, List<Double> hullOffsets, double target,
-                                        double slack, double yardB,
+    private static Subdivided subdivide(SailFrame frame, List<Point2> hull, List<Double> hullOffsets,
+                                        double target, double slack, double yardB,
                                         double slackFraction, double maxLengthFraction,
-                                        double gravityA, double gravityB, boolean edgeBillow) {
+                                        double gravityA, double gravityB, boolean edgeBillow,
+                                        SolidQuery solid, double thickness) {
         int n = hull.size();
-        List<Point2> points = new ArrayList<>();
+        // The in-plane displacement (bow + gravity sag) is collected before the
+        // points are built, because it has to be clamped against blocks first:
+        // routing can only move cloth along the normal, so a foot sagging into
+        // a deck would otherwise be pushed a block sideways or left inside it.
+        List<Double> baseX = new ArrayList<>();
+        List<Double> baseY = new ArrayList<>();
+        List<Double> dispX = new ArrayList<>();
+        List<Double> dispY = new ArrayList<>();
+        List<Double> scales = new ArrayList<>();
         List<Boolean> pinned = new ArrayList<>();
         List<Double> base = new ArrayList<>();
         List<Double> billow = new ArrayList<>();
@@ -738,27 +751,84 @@ public final class SailMesh {
                 double t = (double) s / segments;
                 // sin(pi*t): 0 at both corners, 1 at the middle of the edge.
                 double wave = Math.sin(Math.PI * t);
-                points.add(new Point2(
-                        from.x() + dx * t + outA * bow * wave + sagA * wave,
-                        from.y() + dy * t + outB * bow * wave + sagB * wave));
+                baseX.add(from.x() + dx * t);
+                baseY.add(from.y() + dy * t);
+                dispX.add((outA * bow + sagA) * wave);
+                dispY.add((outB * bow + sagB) * wave);
+                scales.add(1.0);
                 pinned.add(s == 0);
                 base.add(fromOffset + (toOffset - fromOffset) * t);
                 billow.add(billowAmount * wave);
             }
         }
-        boolean[] flags = new boolean[pinned.size()];
-        for (int i = 0; i < flags.length; i++) {
+
+        int count = baseX.size();
+        double[] scale = new double[count];
+        for (int i = 0; i < count; i++) {
+            double dA = dispX.get(i);
+            double dB = dispY.get(i);
+            if (dA * dA + dB * dB < 1.0e-18) {
+                scale[i] = 1.0;
+                continue;
+            }
+            // March out from the straight edge and stop before the first
+            // blocked sample, so the cloth hangs on top of a deck instead of
+            // sagging through it. Sixteen steps over the displacement is far
+            // finer than the one-block obstacles this model cares about.
+            double found = 1.0;
+            for (int step = 1; step <= 16; step++) {
+                double s = (double) step / 16.0;
+                if (pointBlocked(frame, baseX.get(i) + dA * s, baseY.get(i) + dB * s, solid, thickness)) {
+                    found = (double) (step - 1) / 16.0;
+                    break;
+                }
+            }
+            scale[i] = found;
+        }
+        // A clamp at one point must not leave a step beside it. Lowering the
+        // neighbours towards it can only move cloth closer to the straight
+        // edge, which is the side the march already proved free.
+        for (int pass = 0; pass < 3; pass++) {
+            double[] next = new double[count];
+            for (int i = 0; i < count; i++) {
+                int left = (i + count - 1) % count;
+                int right = (i + 1) % count;
+                next[i] = Math.min(scale[i], (scale[left] + 2.0 * scale[i] + scale[right]) / 4.0);
+            }
+            scale = next;
+        }
+
+        List<Point2> points = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            points.add(new Point2(baseX.get(i) + dispX.get(i) * scale[i],
+                    baseY.get(i) + dispY.get(i) * scale[i]));
+        }
+
+        boolean[] flags = new boolean[count];
+        for (int i = 0; i < count; i++) {
             flags[i] = pinned.get(i);
         }
-        double[] baseValues = new double[base.size()];
-        for (int i = 0; i < baseValues.length; i++) {
+        double[] baseValues = new double[count];
+        double[] billowValues = new double[count];
+        for (int i = 0; i < count; i++) {
             baseValues[i] = base.get(i);
-        }
-        double[] billowValues = new double[billow.size()];
-        for (int i = 0; i < billowValues.length; i++) {
             billowValues[i] = billow.get(i);
         }
         return new Subdivided(points, flags, baseValues, billowValues);
+    }
+
+    /**
+     * True when either face of the sheet would be inside a block at this
+     * in-plane point.
+     *
+     * <p>A two-point test, not the 3x3 probe the routing uses: this only has
+     * to stop an in-plane move, and the routing still samples the surface
+     * afterwards.
+     */
+    private static boolean pointBlocked(SailFrame frame, double a, double b,
+                                        SolidQuery solid, double thickness) {
+        return solid.isSolid(frame.point(a, b, thickness))
+                || solid.isSolid(frame.point(a, b, -thickness));
     }
 
     /**
