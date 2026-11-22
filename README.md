@@ -57,25 +57,17 @@
 上游项目**故意不**把依赖发布到 Maven 仓库，因此 `scripts/fetch-deps.sh` 会从
 Modrinth 下载固定版本的发布 jar，并解出其中嵌套的、编译需要的 jar。
 
-### 用 Ponderer 制作思索场景（仅开发客户端）
+### 思索场景：手写 Java 路线
 
-[Ponderer](https://modrinth.com/mod/the-ponderer) 是第三方场景编辑器，用来在
-游戏里搭思索、导出结构。它**不是**本模组的依赖，也不会打进发布 jar。
+本项目的思索**不使用 Ponderer**，走第一版方案：场景写在
+[`SailworksPonderScenes`](src/main/java/dev/sailworks/client/ponder/SailworksPonderScenes.java)
+里，示意图由 [`scripts/gen_ponder_schematic.py`](scripts/gen_ponder_schematic.py)
+生成，注册在 `SailworksPonderPlugin`。这样发布出去的 jar 只依赖 Create 自带的
+Ponder，不需要任何第三方编辑器或前置模组。
 
-1. 下载 **NeoForge** 版 `ponderer-1.21.1-neoforge-<版本>.jar` 和配套的
-   `pondererlib-1.21.1-neoforge-<版本>.jar`。Fabric 版在 NeoForge 上要经过
-   Sinytra Connector，大型整合包里很容易崩，不要用。
-2. 把两个 jar 放进 `runs/client/mods/`（`runs/` 已在 `.gitignore` 里）。
-   不要放进 `libs/mods/`：那里是编译期用的上游依赖，会被反复覆盖。
-3. `.\scripts\dev-build.ps1 runClient`。`prepareRuns` 只负责把 Create/Sable
-   拷进去，不会删掉这两个 jar，所以之后直接重跑即可。
-4. 游戏里按 `V` 打开思索者菜单。蓝图工具默认载体是纸：右键第一个角、右键
-   第二个角、Ctrl+滚轮调范围、第三次右键保存；改完场景用 `/ponderer reload`
-   重载。编辑器设置在 `runs/client/config/ponderer-client.toml`，要改
-   `editable = false` 的场景时把 `developerMode` 打开。
-
-Create 6.0.10 自带的 Ponder 1.0.82 和 Flywheel 1.0.6 已满足 Ponderer Lib 的
-版本要求，**不要另外安装** Ponder/Flywheel，否则会出现重复模组。
+新增/修改场景的具体坐标、文案键规则和常用指令见 [`docs/ponder.md`](docs/ponder.md)；
+改完布局重跑生成脚本，不要手改 NBT。`runs/client/mods/` 里不要再放 Ponderer
+的 jar——它不是运行依赖，留着只会让测试环境多一层不必要的变量。
 
 ### 无法访问 maven.neoforged.net 的网络
 
