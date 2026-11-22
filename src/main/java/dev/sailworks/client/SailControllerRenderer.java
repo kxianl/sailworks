@@ -5,6 +5,7 @@ import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.sailworks.config.SailworksClientConfig;
 import dev.sailworks.content.controller.SailControllerBlock;
 import dev.sailworks.content.controller.SailControllerBlockEntity;
+import dev.sailworks.index.SailworksBlocks;
 import dev.sailworks.sail.SailGeometry.SailFrame;
 import dev.sailworks.sail.SailMesh;
 import dev.sailworks.sail.SailMesh.Mesh;
@@ -593,6 +594,13 @@ public class SailControllerRenderer implements BlockEntityRenderer<SailControlle
                 return false;
             }
             BlockState state = level.getBlockState(pos);
+            // Rigging is part of the frame, not an obstacle: the cloth is
+            // laced to the spar, so a decorative row of mast/anchor blocks
+            // between two bound points must not push the cloth out of plane.
+            if (state.is(SailworksBlocks.SAIL_MAST.get())
+                    || state.is(SailworksBlocks.SAIL_ANCHOR.get())) {
+                return false;
+            }
             return state.isSolidRender(level, pos);
         };
     }

@@ -25,9 +25,10 @@ import net.minecraft.world.phys.Vec3;
  * <p>Coordinates below are structure-local and must stay in step with the
  * generator:
  * <ul>
- *   <li>controller (4, 1, 4), facing north;</li>
- *   <li>mast heads (1, 5, 2) and (7, 5, 2);</li>
- *   <li>anchors (1, 1, 2), (7, 1, 2) and (1, 3, 2).</li>
+ *   <li>5x5 plank deck at y=0;</li>
+ *   <li>controller (2, 1, 1), facing south;</li>
+ *   <li>mast heads (0, 5, 0) and (4, 5, 0);</li>
+ *   <li>anchors (0, 3, 0) and (4, 3, 0).</li>
  * </ul>
  *
  * <p>Text is passed as literal English; Ponder registers the n-th call as
@@ -46,9 +47,9 @@ public final class SailworksPonderScenes {
     /** What the three blocks are for, shown on the controller's page. */
     public static void rig(SceneBuilder scene, SceneBuildingUtil util) {
         scene.title("sail_rig", "Building a Sail");
-        scene.configureBasePlate(0, 0, 9);
+        scene.configureBasePlate(0, 0, 5);
         scene.showBasePlate();
-        // showBasePlate() reveals the y=0 layer (the boat deck) on its own, so
+        // showBasePlate() reveals the y=0 layer (the 5x5 deck) on its own, so
         // this selection starts at y=1: showing y=0 twice would stack two
         // section elements on the same blocks.
         //
@@ -58,34 +59,33 @@ public final class SailworksPonderScenes {
         // section appears; revealing the controller first would leave the
         // finished sail hanging in mid-air until the masts and anchors slid in.
         // The parts are pointed out with outlines instead.
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 8, 5, 6), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 5, 4), Direction.DOWN);
         scene.idle(10);
 
-        Selection controller = util.select().position(4, 1, 4);
+        Selection controller = util.select().position(2, 1, 1);
         scene.overlay().showOutline(PonderPalette.GREEN, new Object(), controller, 80);
         scene.overlay().showText(80)
                 .text("The Sail Controller owns the rig. Kinetic input on either end of its shaft decides how fast the canvas furls.")
                 .colored(PonderPalette.GREEN)
-                .pointAt(util.vector().centerOf(4, 1, 4))
+                .pointAt(util.vector().centerOf(2, 1, 1))
                 .placeNearTarget();
         scene.idle(90);
 
-        Selection yard = util.select().fromTo(1, 5, 2, 7, 5, 2);
+        Selection yard = util.select().fromTo(0, 5, 0, 4, 5, 0);
         scene.overlay().showOutline(PonderPalette.BLUE, new Object(), yard, 90);
         scene.overlay().showText(90)
                 .text("Two Mast Heads form the yard: the line the canvas hangs from and furls back onto.")
                 .colored(PonderPalette.BLUE)
-                .pointAt(util.vector().centerOf(4, 5, 2))
+                .pointAt(util.vector().centerOf(2, 5, 0))
                 .placeNearTarget();
         scene.idle(100);
 
-        Selection anchors = util.select().position(1, 1, 2)
-                .add(util.select().position(7, 1, 2))
-                .add(util.select().position(1, 3, 2));
+        Selection anchors = util.select().position(0, 3, 0)
+                .add(util.select().position(4, 3, 0));
         scene.overlay().showOutline(PonderPalette.GREEN, new Object(), anchors, 70);
         scene.overlay().showText(90)
                 .text("Anchors and mast heads together outline the canvas: three points in total are enough, so two mast heads and one anchor already make a sail.")
-                .pointAt(util.vector().centerOf(4, 1, 2))
+                .pointAt(util.vector().centerOf(2, 3, 0))
                 .placeNearTarget();
         scene.idle(100);
 
@@ -107,25 +107,25 @@ public final class SailworksPonderScenes {
      */
     public static void furl(SceneBuilder scene, SceneBuildingUtil util) {
         scene.title("sail_furl", "Furling, Thrust and Stress");
-        scene.configureBasePlate(0, 0, 9);
+        scene.configureBasePlate(0, 0, 5);
         scene.showBasePlate();
         // y=1 and up; the y=0 deck is already shown by showBasePlate(). See rig().
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 8, 5, 6), Direction.DOWN);
-        scene.world().modifyBlockEntity(util.grid().at(4, 1, 4), SailControllerBlockEntity.class,
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 5, 4), Direction.DOWN);
+        scene.world().modifyBlockEntity(util.grid().at(2, 1, 1), SailControllerBlockEntity.class,
                 be -> be.setPreviewUnfurl(1.0f));
         scene.idle(10);
 
         scene.overlay().showText(90)
                 .text("The controller takes rotation on either end of its shaft. The faster it turns, the faster the canvas moves.")
                 .colored(PonderPalette.GREEN)
-                .pointAt(util.vector().centerOf(4, 1, 4))
+                .pointAt(util.vector().centerOf(2, 1, 1))
                 .placeNearTarget();
         scene.idle(100);
 
         scene.overlay().showText(90)
                 .text("One direction furls the sail onto the yard, the other spreads it. With no rotation it holds where it is.")
                 .colored(PonderPalette.BLUE)
-                .pointAt(util.vector().centerOf(4, 5, 2))
+                .pointAt(util.vector().centerOf(2, 5, 0))
                 .placeNearTarget();
         scene.idle(20);
 
@@ -135,7 +135,7 @@ public final class SailworksPonderScenes {
         scene.overlay().showText(90)
                 .text("Rolled up, the canvas catches no wind: thrust scales with how much of it is spread.")
                 .colored(PonderPalette.RED)
-                .pointAt(util.vector().centerOf(4, 3, 2))
+                .pointAt(util.vector().centerOf(2, 4, 0))
                 .placeNearTarget();
         scene.idle(100);
 
@@ -144,16 +144,16 @@ public final class SailworksPonderScenes {
 
         scene.overlay().showText(80)
                 .text("Turning the other way spreads it again. The spread is continuous between fully furled and fully out.")
-                .pointAt(util.vector().centerOf(4, 5, 2))
+                .pointAt(util.vector().centerOf(2, 5, 0))
                 .placeNearTarget();
         scene.idle(90);
 
-        Vec3 centre = util.vector().centerOf(4, 3, 2);
-        scene.overlay().showLine(PonderPalette.RED, centre, centre.add(0.0, 0.0, -2.0), 80);
+        Vec3 centre = util.vector().centerOf(2, 4, 0);
+        scene.overlay().showLine(PonderPalette.RED, centre, centre.add(0.0, 0.0, 2.0), 80);
         scene.overlay().showText(90)
                 .text("Thrust points along the sail's normal, the side the controller faces, and grows with spread area and shaft speed.")
                 .colored(PonderPalette.RED)
-                .pointAt(centre.add(0.0, 0.0, -1.0))
+                .pointAt(centre.add(0.0, 0.0, 1.0))
                 .placeNearTarget();
         scene.idle(100);
 
@@ -172,7 +172,7 @@ public final class SailworksPonderScenes {
      * what make the animation read as smooth.
      */
     private static void furlTo(SceneBuilder scene, SceneBuildingUtil util, float from, float to) {
-        BlockPos controller = util.grid().at(4, 1, 4);
+        BlockPos controller = util.grid().at(2, 1, 1);
         for (int step = 1; step <= 40; step++) {
             float value = from + (to - from) * step / 40.0f;
             scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
@@ -190,17 +190,17 @@ public final class SailworksPonderScenes {
      */
     public static void binding(SceneBuilder scene, SceneBuildingUtil util) {
         scene.title("sail_binding", "Binding with the Sail Link");
-        scene.configureBasePlate(0, 0, 9);
+        scene.configureBasePlate(0, 0, 5);
         scene.showBasePlate();
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 8, 5, 6), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 5, 4), Direction.DOWN);
         scene.idle(10);
 
         scene.overlay().showText(90)
                 .text("Hold the Sail Link and right-click each anchor to select it. Right-click it again to drop it.")
                 .colored(PonderPalette.GREEN)
-                .pointAt(util.vector().centerOf(1, 1, 2))
+                .pointAt(util.vector().centerOf(0, 3, 0))
                 .placeNearTarget();
-        scene.overlay().showControls(util.vector().centerOf(1, 1, 2), Pointing.UP, 70)
+        scene.overlay().showControls(util.vector().centerOf(0, 3, 0), Pointing.UP, 70)
                 .withItem(new ItemStack(SailworksItems.SAIL_LINK.get()))
                 .rightClick();
         scene.idle(100);
@@ -208,9 +208,9 @@ public final class SailworksPonderScenes {
         scene.overlay().showText(90)
                 .text("Then right-click both Mast Heads. The two of them define the yard; a third is refused rather than replacing one.")
                 .colored(PonderPalette.BLUE)
-                .pointAt(util.vector().centerOf(1, 5, 2))
+                .pointAt(util.vector().centerOf(0, 5, 0))
                 .placeNearTarget();
-        scene.overlay().showControls(util.vector().centerOf(1, 5, 2), Pointing.UP, 70)
+        scene.overlay().showControls(util.vector().centerOf(0, 5, 0), Pointing.UP, 70)
                 .withItem(new ItemStack(SailworksItems.SAIL_LINK.get()))
                 .rightClick();
         scene.idle(100);
@@ -218,9 +218,9 @@ public final class SailworksPonderScenes {
         scene.overlay().showText(90)
                 .text("Finally right-click the controller to commit the selection. Sneak-use clears every binding.")
                 .colored(PonderPalette.MEDIUM)
-                .pointAt(util.vector().centerOf(4, 1, 4))
+                .pointAt(util.vector().centerOf(2, 1, 1))
                 .placeNearTarget();
-        scene.overlay().showControls(util.vector().centerOf(4, 1, 4), Pointing.UP, 70)
+        scene.overlay().showControls(util.vector().centerOf(2, 1, 1), Pointing.UP, 70)
                 .withItem(new ItemStack(SailworksItems.SAIL_LINK.get()))
                 .rightClick();
         scene.idle(100);
@@ -231,52 +231,52 @@ public final class SailworksPonderScenes {
     /** Cloth, dye and banners, shown on the controller's third page. */
     public static void cloth(SceneBuilder scene, SceneBuildingUtil util) {
         scene.title("sail_cloth", "Cloth, Dye and Banners");
-        scene.configureBasePlate(0, 0, 9);
+        scene.configureBasePlate(0, 0, 5);
         scene.showBasePlate();
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 8, 5, 6), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 5, 4), Direction.DOWN);
         // The structure's block data already says unfurl 1.0, but the renderer
         // reads the client chaser, which starts at zero and is normally moved by
         // a server sync. Ponder has no server tick, so pin it for the preview.
-        scene.world().modifyBlockEntity(util.grid().at(4, 1, 4), SailControllerBlockEntity.class,
+        scene.world().modifyBlockEntity(util.grid().at(2, 1, 1), SailControllerBlockEntity.class,
                 be -> be.setPreviewUnfurl(1.0f));
         scene.idle(10);
 
         scene.overlay().showText(90)
                 .text("Empty-hand right-click the controller to open the rigging screen.")
                 .colored(PonderPalette.GREEN)
-                .pointAt(util.vector().centerOf(4, 1, 4))
+                .pointAt(util.vector().centerOf(2, 1, 1))
                 .placeNearTarget();
-        scene.overlay().showCenteredScrollInput(util.grid().at(4, 1, 4), Direction.UP, 70);
+        scene.overlay().showCenteredScrollInput(util.grid().at(2, 1, 1), Direction.UP, 70);
         scene.idle(100);
 
         scene.overlay().showText(90)
                 .text("Cloth is a percentage of the outline: 100% is taut, and more fabric makes the sail belly deeper and bow at its edges.")
                 .colored(PonderPalette.MEDIUM)
-                .pointAt(util.vector().centerOf(4, 3, 2))
+                .pointAt(util.vector().centerOf(2, 4, 0))
                 .placeNearTarget();
         scene.idle(100);
 
         scene.overlay().showText(90)
                 .text("Thickness is the distance from the centre plane to each of the two canvas layers, in blocks.")
                 .colored(PonderPalette.BLUE)
-                .pointAt(util.vector().centerOf(4, 3, 2))
+                .pointAt(util.vector().centerOf(2, 4, 0))
                 .placeNearTarget();
         scene.idle(100);
 
         scene.overlay().showText(80)
                 .text("Right-click with any dye to recolour the canvas.")
-                .pointAt(util.vector().centerOf(4, 1, 4))
+                .pointAt(util.vector().centerOf(2, 1, 1))
                 .placeNearTarget();
-        scene.overlay().showControls(util.vector().centerOf(4, 1, 4), Pointing.UP, 60)
+        scene.overlay().showControls(util.vector().centerOf(2, 1, 1), Pointing.UP, 60)
                 .withItem(new ItemStack(Items.RED_DYE))
                 .rightClick();
         scene.idle(90);
 
         scene.overlay().showText(90)
                 .text("A banner stamps its base colour and up to sixteen pattern layers onto the sail. The banner is not consumed.")
-                .pointAt(util.vector().centerOf(4, 1, 4))
+                .pointAt(util.vector().centerOf(2, 1, 1))
                 .placeNearTarget();
-        scene.overlay().showControls(util.vector().centerOf(4, 1, 4), Pointing.UP, 70)
+        scene.overlay().showControls(util.vector().centerOf(2, 1, 1), Pointing.UP, 70)
                 .withItem(new ItemStack(Items.WHITE_BANNER))
                 .rightClick();
         scene.idle(100);
