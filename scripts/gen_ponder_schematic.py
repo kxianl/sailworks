@@ -6,19 +6,22 @@ that file from a small declarative block list, so the scene layout is diffable
 instead of being a binary blob nobody can review.
 
 Coordinates are structure-local and placed at the world origin by Ponder.
-The scene is a 5x5 plank sampan with a stern mast in the x-y plane at z=0:
+The scene is a 5x5 plank sampan with a tall stern mast:
 
     deck      5x5 oak planks, y=0, x=0..4 and z=0..4
-    mast      one vertical post at (2,1..4,0), two crossbars at y=5 and y=3
-    controller (2,1,1) facing south, so the cloth bellies towards +z
-    mast heads (0,5,0) and (4,5,0)      -> yard, length 4
-    anchors    (0,3,0) and (4,3,0)
+    mast      spruce planks at the stern z=0: one vertical post (2,1..8,0)
+              and two crossbars at y=7 and y=3
+    controller (2,1,2) facing south, so the cloth bellies towards +z
+    mast heads (0,7,1) and (4,7,1)      -> yard, length 4
+    anchors    (0,3,1) and (4,3,1)
     controller block-entity data binds all four, at unfurl 1.0
 
-The vertical post and the middle of both crossbars are decorative rigging
-blocks (sail_mast / sail_anchor), not bound points. The sail's solid query
-ignores every Sailworks rigging block, so the cloth is laced to the spar
-instead of being routed around it.
+The bound mast heads and anchors sit one block in front of the plank mast
+(z=1), on the side that faces the controller, so the sail plane is clear of
+the mast and the camera sees the sail in front of the spar. The mast itself
+is plain planks; only the four bound points are Sailworks rigging blocks.
+The sail's solid query ignores every Sailworks rigging block, so the cloth
+is laced to the spar instead of being routed around it.
 
 The deck is scenery, not a physics body: Ponder renders a virtual static
 level and cannot run Sable's simulation, so the deck only gives the sail the
@@ -112,11 +115,18 @@ def long_list(values):
     return (TAG_LIST, (TAG_LONG, list(values)))
 
 
-CONTROLLER = (2, 1, 1)
-MASTS = [(0, 5, 0), (4, 5, 0)]
-ANCHORS = [(0, 3, 0), (4, 3, 0)]
+CONTROLLER = (2, 1, 2)
+MASTS = [(0, 7, 1), (4, 7, 1)]
+ANCHORS = [(0, 3, 1), (4, 3, 1)]
 
 DECK_SIZE = 5
+MAST_TOP = 8
+UPPER_YARD_Y = 7
+MIDDLE_YARD_Y = 3
+MAST_Z = 0
+# The bound points sit one block in front of the plank mast, towards the
+# controller, so the sail plane is clear of the mast.
+BOUND_Z = 1
 
 
 def deck_blocks():
@@ -128,30 +138,29 @@ def deck_blocks():
     ]
 
 
-def rigging_blocks():
-    """Stern mast: one vertical post and two crossbars.
+def mast_blocks():
+    """Tall plank mast: one vertical post and two crossbars.
 
-    The bound mast heads and anchors are the crossbar ends; the rest is
-    decorative rigging. It uses Sailworks' own blocks because the cloth's
-    solid query treats every rigging block as part of the spar, not as an
-    obstacle to route around.
+    Plain planks, not Sailworks blocks: the bound mast heads and anchors are
+    separate blocks one block towards the controller. Skipping x=2 in both
+    crossbars avoids overwriting the vertical post.
     """
     blocks = []
-    # Vertical post at the middle of the stern edge, below the upper yard.
-    for y in range(1, 5):
-        blocks.append(("sailworks:sail_mast", {}, (2, y, 0), None))
-    # Upper yard: both ends are bound mast heads, the middle is the same
-    # rigging block so the beam reads as one piece.
+    for y in range(1, MAST_TOP + 1):
+        blocks.append(("minecraft:spruce_planks", {}, (2, y, MAST_Z), None))
     for x in range(DECK_SIZE):
-        blocks.append(("sailworks:sail_mast", {}, (x, 5, 0), None))
-    # Middle crossbar: the ends are the bound anchors, the middle is rigging.
-    # x=2 is already the vertical post, so it is not emitted twice.
-    for x in range(DECK_SIZE):
-        if x in (0, 4):
-            blocks.append(("sailworks:sail_anchor", {}, (x, 3, 0), None))
-        elif x != 2:
-            blocks.append(("sailworks:sail_mast", {}, (x, 3, 0), None))
+        if x != 2:
+            blocks.append(("minecraft:spruce_planks", {}, (x, UPPER_YARD_Y, MAST_Z), None))
+            blocks.append(("minecraft:spruce_planks", {}, (x, MIDDLE_YARD_Y, MAST_Z), None))
     return blocks
+
+
+def bound_blocks():
+    """The four bound points on the controller-facing side of the mast."""
+    return [
+        *[("sailworks:sail_mast", {}, pos, None) for pos in MASTS],
+        *[("sailworks:sail_anchor", {}, pos, None) for pos in ANCHORS],
+    ]
 
 
 # (block id, properties, pos, block-entity nbt)
@@ -167,7 +176,8 @@ BLOCKS = [
         "Cloth": (TAG_FLOAT, 1.0),
         "Thickness": (TAG_FLOAT, 0.025),
     }),
-    *rigging_blocks(),
+    *bound_blocks(),
+    *mast_blocks(),
     *deck_blocks(),
 ]
 
@@ -199,7 +209,7 @@ def build():
 
     return {
         "DataVersion": (TAG_INT, DATA_VERSION),
-        "size": int_list(5, 6, 5),
+        "size": int_list(5, 9, 5),
         "palette": (TAG_LIST, (TAG_COMPOUND, palette)),
         "blocks": (TAG_LIST, (TAG_COMPOUND, [value for _type, value in blocks])),
         "entities": (TAG_LIST, (TAG_COMPOUND, [])),
