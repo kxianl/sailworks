@@ -912,6 +912,27 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
+     * Client preview only: recolours the cloth for a Ponder scene.
+     *
+     * <p>{@link #setDyeColor} is server-only because it sends a sync packet;
+     * a Ponder scene runs on the client and has no server to send to. The
+     * renderer reads the field directly, so this is enough for the preview.
+     */
+    public void setPreviewDyeColor(@Nullable DyeColor color) {
+        dye = color;
+    }
+
+    /**
+     * Client preview only: stamps pattern layers for a Ponder scene.
+     *
+     * <p>Same reason as {@link #setPreviewDyeColor}: no sync packet, just the
+     * field the renderer reads.
+     */
+    public void setPreviewBannerPatterns(BannerPatternLayers patterns) {
+        bannerPatterns = patterns == null ? BannerPatternLayers.EMPTY : patterns;
+    }
+
+    /**
      * M1 probe: queue one impulse to verify the sub-level coordinate frame.
      * The impulse is applied on the next Sable physics tick, so it goes through
      * exactly the same path the real thrust will use.

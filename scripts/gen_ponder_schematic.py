@@ -23,6 +23,10 @@ is plain planks; only the four bound points are Sailworks rigging blocks.
 The sail's solid query ignores every Sailworks rigging block, so the cloth
 is laced to the spar instead of being routed around it.
 
+Two Create shafts at (2,1,3) and (2,1,4) sit in front of the controller's
+shaft end. They are only revealed by the furling scene, where Create's
+kinetic scene helper spins them to show power going in and being cut off.
+
 The deck is scenery, not a physics body: Ponder renders a virtual static
 level and cannot run Sable's simulation, so the deck only gives the sail the
 context of a boat and makes the yard/anchor geometry easier to read.
@@ -163,6 +167,20 @@ def bound_blocks():
     ]
 
 
+def input_blocks():
+    """Two shafts in front of the controller, shown in the furling scene.
+
+    They are part of the schematic so Ponder can slide them in "out of thin
+    air" and spin them with Create's kinetic scene helper; the other scenes
+    simply do not reveal this strip. Axis z matches the controller's shaft
+    (the controller faces south, +z).
+    """
+    return [
+        ("create:shaft", {"axis": "z"}, (2, 1, 3), None),
+        ("create:shaft", {"axis": "z"}, (2, 1, 4), None),
+    ]
+
+
 # (block id, properties, pos, block-entity nbt)
 BLOCKS = [
     # facing=south points the shaft along +z, and the cloth bellies towards +z.
@@ -178,6 +196,7 @@ BLOCKS = [
     }),
     *bound_blocks(),
     *mast_blocks(),
+    *input_blocks(),
     *deck_blocks(),
 ]
 

@@ -1,17 +1,29 @@
 package dev.sailworks.client.ponder;
 
+import com.simibubi.create.foundation.ponder.CreateSceneBuilder;
 import dev.sailworks.content.controller.SailControllerBlockEntity;
 import dev.sailworks.index.SailworksItems;
 import net.createmod.catnip.math.Pointing;
 import net.createmod.ponder.api.PonderPalette;
+import net.createmod.ponder.api.element.ElementLink;
+import net.createmod.ponder.api.element.WorldSectionElement;
 import net.createmod.ponder.api.scene.SceneBuilder;
 import net.createmod.ponder.api.scene.SceneBuildingUtil;
 import net.createmod.ponder.api.scene.Selection;
+import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.entity.BannerPattern;
+import net.minecraft.world.level.block.entity.BannerPatternLayers;
+import net.minecraft.world.level.block.entity.BannerPatterns;
 import net.minecraft.world.phys.Vec3;
+
+import java.util.List;
 
 /**
  * The four Ponder storyboards shipped with the mod.
@@ -51,6 +63,12 @@ public final class SailworksPonderScenes {
      */
     private static final float VIEW_YAW = -90.0f;
 
+    /**
+     * Scene scale, dimensionless. 1.0 is Ponder's default framing; 0.8 pulls
+     * the camera back a little so the taller mast and the input shafts fit.
+     */
+    private static final float VIEW_SCALE = 0.8f;
+
     private SailworksPonderScenes() {
     }
 
@@ -59,6 +77,7 @@ public final class SailworksPonderScenes {
         scene.title("sail_rig", "Building a Sail");
         scene.configureBasePlate(0, 0, 5);
         scene.rotateCameraY(VIEW_YAW);
+        scene.scaleSceneView(VIEW_SCALE);
         scene.showBasePlate();
         // showBasePlate() reveals the y=0 layer (the 5x5 deck) on its own, so
         // this selection starts at y=1: showing y=0 twice would stack two
@@ -70,7 +89,7 @@ public final class SailworksPonderScenes {
         // section appears; revealing the controller first would leave the
         // finished sail hanging in mid-air until the masts and anchors slid in.
         // The parts are pointed out with outlines instead.
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 4), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 2), Direction.DOWN);
         scene.idle(10);
 
         Selection controller = util.select().position(2, 1, 2);
@@ -120,12 +139,24 @@ public final class SailworksPonderScenes {
         scene.title("sail_furl", "Furling, Thrust and Stress");
         scene.configureBasePlate(0, 0, 5);
         scene.rotateCameraY(VIEW_YAW);
+        scene.scaleSceneView(VIEW_SCALE);
         scene.showBasePlate();
         // y=1 and up; the y=0 deck is already shown by showBasePlate(). See rig().
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 4), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 2), Direction.DOWN);
         scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class,
                 be -> be.setPreviewUnfurl(1.0f));
         scene.idle(10);
+
+        // The input shaft appears from the bow, "out of thin air", the way a
+        // Create Ponder scene shows a kinetic network being connected. The
+        // controller is included in the speed selection so its own shaft end
+        // turns as well.
+        ElementLink<WorldSectionElement> input = scene.world().showIndependentSection(
+                util.select().fromTo(2, 1, 3, 2, 1, 4), Direction.SOUTH);
+        Selection powered = util.select().fromTo(2, 1, 2, 2, 1, 4);
+        CreateSceneBuilder create = new CreateSceneBuilder(scene);
+        create.world().setKineticSpeed(powered, 32.0f);
+        scene.idle(20);
 
         scene.overlay().showText(90)
                 .text("The controller takes rotation on either end of its shaft. The faster it turns, the faster the canvas moves.")
@@ -144,12 +175,25 @@ public final class SailworksPonderScenes {
         furlTo(scene, util, 1.0f, 0.0f);
         scene.idle(10);
 
+        // Cut the input: the shafts stop and slide away, which is what a
+        // player sees when the kinetic network is broken.
+        create.world().setKineticSpeed(powered, 0.0f);
+        scene.world().hideIndependentSection(input, Direction.SOUTH);
+        scene.idle(20);
+
         scene.overlay().showText(90)
                 .text("Rolled up, the canvas catches no wind: thrust scales with how much of it is spread.")
                 .colored(PonderPalette.RED)
                 .pointAt(util.vector().centerOf(2, 5, 1))
                 .placeNearTarget();
         scene.idle(100);
+
+        // Reconnect with the opposite rotation: the same shaft, turning the
+        // other way, spreads the canvas again.
+        ElementLink<WorldSectionElement> reverse = scene.world().showIndependentSection(
+                util.select().fromTo(2, 1, 3, 2, 1, 4), Direction.SOUTH);
+        create.world().setKineticSpeed(powered, -32.0f);
+        scene.idle(20);
 
         furlTo(scene, util, 0.0f, 1.0f);
         scene.idle(10);
@@ -159,6 +203,10 @@ public final class SailworksPonderScenes {
                 .pointAt(util.vector().centerOf(2, 7, 1))
                 .placeNearTarget();
         scene.idle(90);
+
+        create.world().setKineticSpeed(powered, 0.0f);
+        scene.world().hideIndependentSection(reverse, Direction.SOUTH);
+        scene.idle(10);
 
         Vec3 centre = util.vector().centerOf(2, 5, 1);
         scene.overlay().showLine(PonderPalette.RED, centre, centre.add(0.0, 0.0, 2.0), 80);
@@ -204,8 +252,9 @@ public final class SailworksPonderScenes {
         scene.title("sail_binding", "Binding with the Sail Link");
         scene.configureBasePlate(0, 0, 5);
         scene.rotateCameraY(VIEW_YAW);
+        scene.scaleSceneView(VIEW_SCALE);
         scene.showBasePlate();
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 4), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 2), Direction.DOWN);
         scene.idle(10);
 
         scene.overlay().showText(90)
@@ -246,8 +295,9 @@ public final class SailworksPonderScenes {
         scene.title("sail_cloth", "Cloth, Dye and Banners");
         scene.configureBasePlate(0, 0, 5);
         scene.rotateCameraY(VIEW_YAW);
+        scene.scaleSceneView(VIEW_SCALE);
         scene.showBasePlate();
-        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 4), Direction.DOWN);
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 2), Direction.DOWN);
         // The structure's block data already says unfurl 1.0, but the renderer
         // reads the client chaser, which starts at zero and is normally moved by
         // a server sync. Ponder has no server tick, so pin it for the preview.
@@ -286,13 +336,34 @@ public final class SailworksPonderScenes {
                 .rightClick();
         scene.idle(90);
 
+        // Show the dye actually landing on the canvas.
+        scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class,
+                be -> be.setPreviewDyeColor(DyeColor.RED));
+        scene.idle(20);
+
         scene.overlay().showText(90)
                 .text("A banner stamps its base colour and up to sixteen pattern layers onto the sail. The banner is not consumed.")
                 .pointAt(util.vector().centerOf(2, 1, 2))
                 .placeNearTarget();
         scene.overlay().showControls(util.vector().centerOf(2, 1, 2), Pointing.UP, 70)
-                .withItem(new ItemStack(Items.WHITE_BANNER))
+                .withItem(new ItemStack(Items.BLUE_BANNER))
                 .rightClick();
+        scene.idle(20);
+
+        // A blue banner with a white cross: the preview shows both the base
+        // colour and one pattern layer, without needing a server interaction.
+        scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class, be -> {
+            var level = Minecraft.getInstance().level;
+            if (level == null) {
+                return;
+            }
+            Holder<BannerPattern> cross = level.registryAccess()
+                    .lookupOrThrow(Registries.BANNER_PATTERN)
+                    .getOrThrow(BannerPatterns.CROSS);
+            be.setPreviewDyeColor(DyeColor.BLUE);
+            be.setPreviewBannerPatterns(new BannerPatternLayers(List.of(
+                    new BannerPatternLayers.Layer(cross, DyeColor.WHITE))));
+        });
         scene.idle(100);
 
         scene.markAsFinished();

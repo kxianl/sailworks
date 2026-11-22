@@ -54,6 +54,7 @@ Ponder 在模组加载完成时把所有登记的 storyboard 编译成场景，�
 | 风帆控制器（朝南） | `(2, 1, 2)` |
 | 桅杆顶点 | `(0, 7, 1)`、`(4, 7, 1)` |
 | 风帆支点 | `(0, 3, 1)`、`(4, 3, 1)` |
+| 输入传动轴（仅收放页） | `(2, 1, 3)`、`(2, 1, 4)`，`create:shaft`，轴沿 `z` |
 | 结构尺寸 | `5 × 9 × 5` |
 | 船甲板（布景） | `y = 0` 的 `5 × 5` 橡木木板；桅杆在船尾 `z = 0` 的中间 |
 
@@ -71,6 +72,19 @@ Ponder 在模组加载完成时把所有登记的 storyboard 编译成场景，�
 **帆布会忽略所有 `sail_mast` / `sail_anchor` 方块**（`solidQuery` 把它们当作
 帆架的一部分），所以绑定点不会把帆面顶出平面。桅杆本身是普通木板，位于帆面
 后方一格，不参与帆面绕行。
+
+## 动态演示（收放页与布面页）
+
+- 收放页从船头用 `showIndependentSection(..., Direction.SOUTH)` 把两根
+  `create:shaft` 滑入，再用 Create 的
+  `new CreateSceneBuilder(scene).world().setKineticSpeed(...)` 把控制器和轴一起
+  转起来；`hideIndependentSection` + `setKineticSpeed(..., 0)` 演示断开。其他页
+  只显示 `z = 0..2`，不会出现这两根轴。
+- 布面页用 `setPreviewDyeColor` / `setPreviewBannerPatterns` 直接改控制器 BE 的
+  展示字段（不调用会发包的 `setDyeColor` / `setBannerPatterns`）：右键红染料后
+  帆变红，右键蓝旗帜后帆变蓝并叠加一个白色十字花纹。
+- 视角：四个场景统一 `rotateCameraY(-90)`、`scaleSceneView(0.8)`；方向反了改
+  `VIEW_YAW` 的符号，觉得太远/太近改 `VIEW_SCALE`。
 
 甲板只是**静态布景**。Ponder 渲染的是一个虚拟静态世界，没有服务端、没有物理
 模拟，装不下 Sable 的物理体；所以场景里不可能真的有一艘会浮会动的小船。加甲板
