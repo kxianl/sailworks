@@ -87,7 +87,7 @@ Ponder 在模组加载完成时把所有登记的 storyboard 编译成场景，�
 - **布面页分三段**：布料/厚度 → 染料 → 旗帜与花纹对齐。右键红染料后帆变红；
   蓝旗帜先给一个白色十字，再用 `BannerPatterns.BORDER` 换成白色边框，配
   `text_6` 说明花纹按帆面轮廓映射（上边随帆桁、两侧随帆边）。
-- 视角：四个场景统一 `rotateCameraY(-90)`、`scaleSceneView(0.65)`；方向反了改
+- 视角：四个场景统一 `rotateCameraY(-90)`、`scaleSceneView(0.6)`；方向反了改
   `VIEW_YAW` 的符号，觉得太远/太近改 `VIEW_SCALE`。
 
 甲板只是**静态布景**。Ponder 渲染的是一个虚拟静态世界，没有服务端、没有物理

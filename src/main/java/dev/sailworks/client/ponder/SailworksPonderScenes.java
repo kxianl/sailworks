@@ -68,7 +68,7 @@ public final class SailworksPonderScenes {
      * Scene scale, dimensionless. 1.0 is Ponder's default framing; 0.8 pulls
      * the camera back a little so the taller mast and the input shafts fit.
      */
-    private static final float VIEW_SCALE = 0.65f;
+    private static final float VIEW_SCALE = 0.6f;
 
     private SailworksPonderScenes() {
     }
