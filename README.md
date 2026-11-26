@@ -603,10 +603,11 @@ NeoForge **不会自动**给模组配好配置界面：必须注册一个
   显示桅杆/支点和控制器（控制器最后出现，帆布随之出现）；收放页**只在帆移动
   时**滑入两根 Create 传动轴，快收 `+64`（20 tick）与慢张 `-16`（80 tick）演示
   方向和速度对收放的影响，移动结束立即停转、移走轴。布面页拆成两个
-  storyboard：**布面与厚度**用 `setPreviewCloth` / `setPreviewThickness` 分别
-  演示布料和厚度的效果；**染料与旗帜**用 `setPreviewDyeColor` /
-  `setPreviewBannerPatterns` 实时显示染料、十字花纹和边框花纹，并用最后一句
-  说明花纹按帆面轮廓对齐（预览 setter 都不发包）。
+  storyboard：**布面与厚度**按“说明 → 停顿 → 指向帆面显示当前值 → 停顿 →
+  修改并显示新值”的节奏，用 `setPreviewCloth` / `setPreviewThickness` 演示
+  布料 1.0（100％）→ 1.8（180％）和厚度 0.025 → 0.08；**染料与旗帜**用
+  `setPreviewDyeColor` / `setPreviewBannerPatterns` 实时显示染料、十字花纹和
+  边框花纹，并用最后一句说明花纹按帆面轮廓对齐（预览 setter 都不发包）。
 
 ### 尚未在游戏内验证的假设
 

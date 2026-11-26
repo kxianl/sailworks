@@ -85,10 +85,10 @@ Ponder 在模组加载完成时把所有登记的 storyboard 编译成场景，�
   立即 `setKineticSpeed(..., 0)` + `hideIndependentSection(...)`。第一次是
   **快收**（`+64`，20 tick 从 1 收到 0），第二次是**慢张**（`-16`，80 tick 从
   0 张到 1），所以方向和速度的差别都能直接看出来。其他页不显示这两根轴。
-- **布面页（`sail_cloth`）只讲布料和厚度**：文字说明后调用
-  `setPreviewCloth` 把布料从 1.0 拉到 1.8 再回 1.0，调用
-  `setPreviewThickness` 把厚度从 0.025 拉到 0.08 再回 0.025，直接看到鼓包/帆边
-  和前后布面距离的变化。
+- **布面页（`sail_cloth`）只讲布料和厚度**，节奏是“说明 → 停顿 → 指向帆面显示
+  当前值 → 停顿 → 修改并显示新值 → 停顿”。布料从 1.0（100％）改到 1.8（180％），
+  厚度从 0.025 改到 0.08；分别用 `setPreviewCloth` / `setPreviewThickness`。
+  显示值用全角 `％`（U+FF05），因为 Ponder 的文本路径会把 ASCII `%` 当格式符。
 - **染料与旗帜页（`sail_dye`）**：右键红染料后帆变红；蓝旗帜先给一个白色十字，
   再用 `BannerPatterns.BORDER` 换成白色边框，配 `sail_dye.text_3` 说明花纹按
   帆面轮廓映射（上边随帆桁、两侧随帆边）。

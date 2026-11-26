@@ -312,36 +312,61 @@ public final class SailworksPonderScenes {
         scene.overlay().showCenteredScrollInput(controller, Direction.UP, 70);
         scene.idle(100);
 
-        // Segment: cloth. Start taut, show a slack sheet, then return. The text
-        // avoids a percent sign because Ponder's text registration treats the
-        // string as a format string in some paths; 1.0 / "taut" says the same.
+        // Segment: what the cloth amount does. Give the idea time to land before
+        // the value callout.
         scene.overlay().showText(90)
                 .text("Cloth is a multiple of the outline's area: at 1.0 the sheet is taut, and more fabric makes the sail belly deeper and bow at its edges.")
                 .colored(PonderPalette.MEDIUM)
                 .pointAt(util.vector().centerOf(2, 5, 1))
                 .placeNearTarget();
-        scene.idle(20);
+        scene.idle(100);
+
+        // Value callout: the sail starts taut at 1.0. The percent sign here is
+        // the full-width ％ (U+FF05): an ASCII % in a Ponder text can be parsed
+        // as a format specifier and fail.
+        scene.overlay().showText(80)
+                .text("Cloth: 100％ — taut, just enough canvas.")
+                .colored(PonderPalette.MEDIUM)
+                .pointAt(util.vector().centerOf(2, 5, 1))
+                .placeNearTarget();
+        scene.idle(90);
+
+        // Change the cloth, then point at the result and read the new value.
         scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
                 be -> be.setPreviewCloth(1.8f));
-        scene.idle(40);
-        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
-                be -> be.setPreviewCloth(1.0f));
         scene.idle(20);
+        scene.overlay().showText(80)
+                .text("Cloth: 180％ — more fabric, a deeper belly and bowed edges.")
+                .colored(PonderPalette.MEDIUM)
+                .pointAt(util.vector().centerOf(2, 5, 1))
+                .placeNearTarget();
+        scene.idle(90);
 
-        // Segment: thickness. The wording is the distance between the two
-        // canvas faces, not the distance from the centre plane.
+        // Segment: thickness. The sail is spread (unfurl 1.0) throughout, so
+        // the two faces can be seen opening up.
         scene.overlay().showText(90)
                 .text("Thickness is the distance between the front and back canvas layers, in blocks.")
                 .colored(PonderPalette.BLUE)
                 .pointAt(util.vector().centerOf(2, 5, 1))
                 .placeNearTarget();
-        scene.idle(20);
+        scene.idle(100);
+
+        scene.overlay().showText(80)
+                .text("Thickness: 0.025 blocks — the two faces sit close together.")
+                .colored(PonderPalette.BLUE)
+                .pointAt(util.vector().centerOf(2, 5, 1))
+                .placeNearTarget();
+        scene.idle(90);
+
         scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
                 be -> be.setPreviewThickness(0.08f));
-        scene.idle(40);
-        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
-                be -> be.setPreviewThickness(0.025f));
         scene.idle(20);
+        scene.overlay().showText(80)
+                .text("Thickness: 0.08 blocks — the front and back faces move apart.")
+                .colored(PonderPalette.BLUE)
+                .pointAt(util.vector().centerOf(2, 5, 1))
+                .placeNearTarget();
+        scene.idle(90);
 
         scene.markAsFinished();
     }
