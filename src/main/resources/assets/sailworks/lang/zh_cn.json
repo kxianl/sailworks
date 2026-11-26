@@ -90,11 +90,12 @@
   "sailworks.ponder.sail_binding.text_1": "手持帆索链接器右键支点来选中它；再次右键可以取消。",
   "sailworks.ponder.sail_binding.text_2": "再右键两个桅杆顶点。两点确定帆桁；第三个会被拒绝，不会顶掉已选的。",
   "sailworks.ponder.sail_binding.text_3": "最后右键控制器提交选择。潜行右键会清空全部绑定。",
-  "sailworks.ponder.sail_cloth.header": "布面、染料与旗帜",
+  "sailworks.ponder.sail_cloth.header": "布面与厚度",
   "sailworks.ponder.sail_cloth.text_1": "空手右键控制器打开帆布调整界面。",
-  "sailworks.ponder.sail_cloth.text_2": "布料是轮廓面积的百分比：100% 刚好绷平，布料越多鼓包越深、帆边越外鼓。",
-  "sailworks.ponder.sail_cloth.text_3": "厚度是两层布面各自离中线平面的距离，单位是格。",
-  "sailworks.ponder.sail_cloth.text_4": "拿任意染料右键可以给帆布重新上色。",
-  "sailworks.ponder.sail_cloth.text_5": "拿旗帜右键会把底色和最多 16 层花纹印到帆上，旗帜不会被消耗。",
-  "sailworks.ponder.sail_cloth.text_6": "花纹是按帆面轮廓映射的：上边跟随帆桁、两侧跟随帆边，所以边框花纹会正好落在帆布边缘，而不是被裁掉。"
+  "sailworks.ponder.sail_cloth.text_2": "布料是轮廓面积的倍数：1.0 刚好绷平，布料越多鼓包越深、帆边越外鼓。",
+  "sailworks.ponder.sail_cloth.text_3": "厚度是帆前后面之间的距离，单位是格。",
+  "sailworks.ponder.sail_dye.header": "染料与旗帜",
+  "sailworks.ponder.sail_dye.text_1": "拿任意染料右键可以给帆布重新上色。",
+  "sailworks.ponder.sail_dye.text_2": "拿旗帜右键会把底色和最多 16 层花纹印到帆上，旗帜不会被消耗。",
+  "sailworks.ponder.sail_dye.text_3": "花纹是按帆面轮廓映射的：上边跟随帆桁、两侧跟随帆边，所以边框花纹会正好落在帆布边缘，而不是被裁掉。"
 }

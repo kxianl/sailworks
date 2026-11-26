@@ -288,18 +288,19 @@ public final class SailworksPonderScenes {
         scene.markAsFinished();
     }
 
-    /** Cloth, dye and banners, shown on the controller's third page. */
+    /** Cloth and thickness, shown on the controller's third page. */
     public static void cloth(SceneBuilder scene, SceneBuildingUtil util) {
-        scene.title("sail_cloth", "Cloth, Dye and Banners");
+        scene.title("sail_cloth", "Cloth and Thickness");
         scene.configureBasePlate(0, 0, 5);
         scene.rotateCameraY(VIEW_YAW);
         scene.scaleSceneView(VIEW_SCALE);
         scene.showBasePlate();
         scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 2), Direction.DOWN);
+        BlockPos controller = util.grid().at(2, 1, 2);
         // The structure's block data already says unfurl 1.0, but the renderer
         // reads the client chaser, which starts at zero and is normally moved by
         // a server sync. Ponder has no server tick, so pin it for the preview.
-        scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class,
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
                 be -> be.setPreviewUnfurl(1.0f));
         scene.idle(10);
 
@@ -308,22 +309,55 @@ public final class SailworksPonderScenes {
                 .colored(PonderPalette.GREEN)
                 .pointAt(util.vector().centerOf(2, 1, 2))
                 .placeNearTarget();
-        scene.overlay().showCenteredScrollInput(util.grid().at(2, 1, 2), Direction.UP, 70);
+        scene.overlay().showCenteredScrollInput(controller, Direction.UP, 70);
         scene.idle(100);
 
+        // Segment: cloth. Start taut, show a slack sheet, then return. The text
+        // avoids a percent sign because Ponder's text registration treats the
+        // string as a format string in some paths; 1.0 / "taut" says the same.
         scene.overlay().showText(90)
-                .text("Cloth is a percentage of the outline: 100% is taut, and more fabric makes the sail belly deeper and bow at its edges.")
+                .text("Cloth is a multiple of the outline's area: at 1.0 the sheet is taut, and more fabric makes the sail belly deeper and bow at its edges.")
                 .colored(PonderPalette.MEDIUM)
                 .pointAt(util.vector().centerOf(2, 5, 1))
                 .placeNearTarget();
-        scene.idle(100);
+        scene.idle(20);
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
+                be -> be.setPreviewCloth(1.8f));
+        scene.idle(40);
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
+                be -> be.setPreviewCloth(1.0f));
+        scene.idle(20);
 
+        // Segment: thickness. The wording is the distance between the two
+        // canvas faces, not the distance from the centre plane.
         scene.overlay().showText(90)
-                .text("Thickness is the distance from the centre plane to each of the two canvas layers, in blocks.")
+                .text("Thickness is the distance between the front and back canvas layers, in blocks.")
                 .colored(PonderPalette.BLUE)
                 .pointAt(util.vector().centerOf(2, 5, 1))
                 .placeNearTarget();
-        scene.idle(100);
+        scene.idle(20);
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
+                be -> be.setPreviewThickness(0.08f));
+        scene.idle(40);
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
+                be -> be.setPreviewThickness(0.025f));
+        scene.idle(20);
+
+        scene.markAsFinished();
+    }
+
+    /** Dye and banners, shown on the controller's fourth page. */
+    public static void dye(SceneBuilder scene, SceneBuildingUtil util) {
+        scene.title("sail_dye", "Dye and Banners");
+        scene.configureBasePlate(0, 0, 5);
+        scene.rotateCameraY(VIEW_YAW);
+        scene.scaleSceneView(VIEW_SCALE);
+        scene.showBasePlate();
+        scene.world().showSection(util.select().fromTo(0, 1, 0, 4, 8, 2), Direction.DOWN);
+        BlockPos controller = util.grid().at(2, 1, 2);
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
+                be -> be.setPreviewUnfurl(1.0f));
+        scene.idle(10);
 
         scene.overlay().showText(80)
                 .text("Right-click with any dye to recolour the canvas.")
@@ -335,7 +369,7 @@ public final class SailworksPonderScenes {
         scene.idle(90);
 
         // Show the dye actually landing on the canvas.
-        scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class,
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
                 be -> be.setPreviewDyeColor(DyeColor.RED));
         scene.idle(20);
 
@@ -350,7 +384,7 @@ public final class SailworksPonderScenes {
 
         // A blue banner with a white cross: the preview shows both the base
         // colour and one pattern layer, without needing a server interaction.
-        scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class,
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
                 be -> previewBanner(be, BannerPatterns.CROSS, DyeColor.BLUE, DyeColor.WHITE));
         scene.idle(100);
 
@@ -363,7 +397,7 @@ public final class SailworksPonderScenes {
                 .pointAt(util.vector().centerOf(2, 5, 1))
                 .placeNearTarget();
         scene.idle(20);
-        scene.world().modifyBlockEntity(util.grid().at(2, 1, 2), SailControllerBlockEntity.class,
+        scene.world().modifyBlockEntity(controller, SailControllerBlockEntity.class,
                 be -> previewBanner(be, BannerPatterns.BORDER, DyeColor.BLUE, DyeColor.WHITE));
         scene.idle(100);
 

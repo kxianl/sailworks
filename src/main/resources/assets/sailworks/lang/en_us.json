@@ -90,11 +90,12 @@
   "sailworks.ponder.sail_binding.text_1": "Hold the Sail Link and right-click each anchor to select it. Right-click it again to drop it.",
   "sailworks.ponder.sail_binding.text_2": "Then right-click both Mast Heads. The two of them define the yard; a third is refused rather than replacing one.",
   "sailworks.ponder.sail_binding.text_3": "Finally right-click the controller to commit the selection. Sneak-use clears every binding.",
-  "sailworks.ponder.sail_cloth.header": "Cloth, Dye and Banners",
+  "sailworks.ponder.sail_cloth.header": "Cloth and Thickness",
   "sailworks.ponder.sail_cloth.text_1": "Empty-hand right-click the controller to open the rigging screen.",
-  "sailworks.ponder.sail_cloth.text_2": "Cloth is a percentage of the outline: 100% is taut, and more fabric makes the sail belly deeper and bow at its edges.",
-  "sailworks.ponder.sail_cloth.text_3": "Thickness is the distance from the centre plane to each of the two canvas layers, in blocks.",
-  "sailworks.ponder.sail_cloth.text_4": "Right-click with any dye to recolour the canvas.",
-  "sailworks.ponder.sail_cloth.text_5": "A banner stamps its base colour and up to sixteen pattern layers onto the sail. The banner is not consumed.",
-  "sailworks.ponder.sail_cloth.text_6": "The pattern is mapped to the sail's outline: its top follows the yard and its sides follow the leeches, so a border lands exactly on the canvas edges instead of being cropped."
+  "sailworks.ponder.sail_cloth.text_2": "Cloth is a multiple of the outline's area: at 1.0 the sheet is taut, and more fabric makes the sail belly deeper and bow at its edges.",
+  "sailworks.ponder.sail_cloth.text_3": "Thickness is the distance between the front and back canvas layers, in blocks.",
+  "sailworks.ponder.sail_dye.header": "Dye and Banners",
+  "sailworks.ponder.sail_dye.text_1": "Right-click with any dye to recolour the canvas.",
+  "sailworks.ponder.sail_dye.text_2": "A banner stamps its base colour and up to sixteen pattern layers onto the sail. The banner is not consumed.",
+  "sailworks.ponder.sail_dye.text_3": "The pattern is mapped to the sail's outline: its top follows the yard and its sides follow the leeches, so a border lands exactly on the canvas edges instead of being cropped."
 }

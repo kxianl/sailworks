@@ -35,13 +35,14 @@ public final class SailworksPonderPlugin implements PonderPlugin {
 
     @Override
     public void registerScenes(PonderSceneRegistrationHelper<ResourceLocation> helper) {
-        // Three pages on the controller: how the rig is built, how it furls and
-        // produces thrust, and how its cloth and finish are edited. The link
-        // gets its own page because its flow is three steps long and would not
-        // fit at the end of the first scene.
+        // Four pages on the controller: how the rig is built, how it furls and
+        // produces thrust, how cloth and thickness are set, and how dye and
+        // banners are applied. The link gets its own page because its flow is
+        // three steps long and would not fit at the end of the first scene.
         helper.addStoryBoard(CONTROLLER, SailworksPonderScenes.SCHEMATIC, SailworksPonderScenes::rig);
         helper.addStoryBoard(CONTROLLER, SailworksPonderScenes.SCHEMATIC, SailworksPonderScenes::furl);
         helper.addStoryBoard(CONTROLLER, SailworksPonderScenes.SCHEMATIC, SailworksPonderScenes::cloth);
+        helper.addStoryBoard(CONTROLLER, SailworksPonderScenes.SCHEMATIC, SailworksPonderScenes::dye);
         helper.addStoryBoard(LINK, SailworksPonderScenes.SCHEMATIC, SailworksPonderScenes::binding);
     }
 

@@ -912,6 +912,28 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
+     * Client preview only: changes the cloth amount for a Ponder scene.
+     *
+     * <p>The belly lives in the fitted frame, so the cache has to be
+     * invalidated just like {@link #applyRigging} does; no sync packet is sent
+     * because a Ponder scene runs entirely on the client.
+     */
+    public void setPreviewCloth(float value) {
+        cloth = clampCloth(value);
+        invalidateFrame();
+    }
+
+    /**
+     * Client preview only: changes half the sheet thickness for a Ponder scene.
+     *
+     * <p>Only the renderer's two layers and the rim use this, so no frame
+     * invalidation is needed; see {@link #setPreviewCloth}.
+     */
+    public void setPreviewThickness(float value) {
+        halfThickness = clampThickness(value);
+    }
+
+    /**
      * Client preview only: recolours the cloth for a Ponder scene.
      *
      * <p>{@link #setDyeColor} is server-only because it sends a sync packet;
