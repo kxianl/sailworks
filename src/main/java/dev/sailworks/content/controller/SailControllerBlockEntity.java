@@ -38,6 +38,7 @@ import org.slf4j.Logger;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 /**
  * Sail state owner.
@@ -142,6 +143,31 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     @Nullable
     private SailGeometry.SailFrame cachedFrame;
     private boolean frameValid;
+
+    /**
+     * Sub-level the bound anchors and masts belong to.
+     *
+     * <p>Block positions alone cannot tell "the chunk is unloaded" from "this
+     * controller was moved to a different sub-level". Sable attaches a
+     * controller to a new body when a physics bearing splits or cancels the
+     * old one; the binding list then points into the previous plot, the sail
+     * stops rendering, but the cached frame would still pay thrust. Remembering
+     * the sub-level UUID lets the physics tick notice that and clear the stale
+     * binding instead of pushing with it.
+     *
+     * <p>Saved with the controller (not sent to clients, which never consult
+     * it). Null means "not known yet", e.g. a save from before this field.
+     */
+    @Nullable
+    private UUID boundSubLevelId;
+
+    /**
+     * Sub-level the controller is in right now, refreshed by
+     * {@link #sable$tick}. Server only; used to stamp a new binding with the
+     * current body without waiting for the next physics step.
+     */
+    @Nullable
+    private UUID currentSubLevelId;
 
     /** Counts up while the sheet is moving; drives the periodic cloth rustle. */
     private int rustleTicks;
@@ -298,6 +324,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         }
         tag.putFloat("Cloth", cloth);
         tag.putFloat("Thickness", halfThickness);
+        // Server-only: the client never compares sub-levels, and a UUID in the
+        // sync packet would only be noise.
+        if (!clientPacket && boundSubLevelId != null) {
+            tag.putString("BoundSubLevel", boundSubLevelId.toString());
+        }
         super.write(tag, registries, clientPacket);
     }
 
@@ -338,6 +369,17 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         cloth = clampCloth(tag.contains("Cloth") ? tag.getFloat("Cloth") : (float) SailGeometry.DEFAULT_CLOTH);
         halfThickness = clampThickness(tag.contains("Thickness")
                 ? tag.getFloat("Thickness") : (float) SailMesh.HALF_THICKNESS);
+        if (!clientPacket) {
+            boundSubLevelId = null;
+            if (tag.contains("BoundSubLevel")) {
+                try {
+                    boundSubLevelId = UUID.fromString(tag.getString("BoundSubLevel"));
+                } catch (IllegalArgumentException ignored) {
+                    // Malformed UUID: treat it like an old save and adopt the
+                    // first physics tick's sub-level.
+                }
+            }
+        }
         invalidateFrame();
         if (clientPacket) {
             clientUnfurl.chase(unfurl, CLIENT_CHASE_SPEED, LerpedFloat.Chaser.EXP);
@@ -417,6 +459,10 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         if (changed) {
             invalidateFrame();
             anchorCheckCountdown = 20;
+            // Stamp the binding with the sub-level it was made in, so a later
+            // sub-level change can tell a stale binding from a merely unloaded
+            // chunk.
+            boundSubLevelId = currentSubLevelId;
             setChanged();
             sendData();
         }
@@ -520,6 +566,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         masts.clear();
         masts.addAll(valid);
         invalidateFrame();
+        boundSubLevelId = currentSubLevelId;
         setChanged();
         sendData();
         return masts.size();
@@ -550,6 +597,7 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         anchors.clear();
         masts.clear();
         invalidateFrame();
+        boundSubLevelId = currentSubLevelId;
         setChanged();
         sendData();
     }
@@ -965,6 +1013,19 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
     }
 
     /**
+     * Sable ticks every actor in its sub-level; cache the current body's UUID
+     * so a binding made between two physics steps is stamped with the right
+     * sub-level.
+     */
+    @Override
+    public void sable$tick(ServerSubLevel subLevel) {
+        if (level == null || level.isClientSide) {
+            return;
+        }
+        currentSubLevelId = subLevel.getUniqueId();
+    }
+
+    /**
      * Sable's per-sub-level physics callback.
      *
      * <p>Everything this method does is wrapped: it runs inside Sable's physics
@@ -984,6 +1045,11 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         }
         try {
             if (!body.isValid()) {
+                return;
+            }
+            currentSubLevelId = subLevel.getUniqueId();
+            if (subLevel.isRemoved() || !bindingsMatchSubLevel(currentSubLevelId)) {
+                clearBindingsForSubLevelChange(currentSubLevelId);
                 return;
             }
 
@@ -1025,6 +1091,50 @@ public class SailControllerBlockEntity extends KineticBlockEntity implements Blo
         physicsFailureCooldown = PHYSICS_FAILURE_COOLDOWN;
         LOGGER.error("Sail physics tick failed at {}; thrust suppressed until it recovers",
                 worldPosition, failure);
+    }
+
+    /**
+     * Whether the bound positions still belong to the body the controller is
+     * on.
+     *
+     * <p>A null stamp means "unknown" (a save from before this field, or the
+     * first tick after loading) and is adopted rather than treated as a change.
+     */
+    private boolean bindingsMatchSubLevel(UUID current) {
+        if (current == null) {
+            // A body without an id yet is not evidence of a change; compare
+            // again on a later tick.
+            return true;
+        }
+        if (boundSubLevelId == null) {
+            boundSubLevelId = current;
+            return true;
+        }
+        return boundSubLevelId.equals(current);
+    }
+
+    /**
+     * Drops a binding that points into a sub-level the controller has left.
+     *
+     * <p>Sable gives the controller a new body when a physics bearing creates,
+     * splits or cancels a sub-level. The stored block positions still decode,
+     * so the cached frame survives, the renderer has nothing to draw, and the
+     * old code kept paying thrust with it. Clearing the binding here is what
+     * makes the sail data follow the body: the player re-binds on the new rig.
+     */
+    private void clearBindingsForSubLevelChange(UUID current) {
+        UUID previous = boundSubLevelId;
+        boundSubLevelId = current;
+        if (anchors.isEmpty() && masts.isEmpty()) {
+            return;
+        }
+        LOGGER.info("[sailworks] clearing sail at {}: sub-level changed from {} to {}",
+                worldPosition, previous, current);
+        anchors.clear();
+        masts.clear();
+        invalidateFrame();
+        setChanged();
+        sendData();
     }
 
     /**
