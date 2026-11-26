@@ -75,9 +75,9 @@
   "sailworks.ponder.tag.sails": "风帆",
   "sailworks.ponder.tag.sails.description": "搭建风帆、把帆绑定到控制器，以及处理布面与花纹。",
   "sailworks.ponder.sail_rig.header": "搭一面帆",
-  "sailworks.ponder.sail_rig.text_1": "风帆控制器是整面帆的状态中心。转轴两端接入动力，转速决定收放快慢。",
-  "sailworks.ponder.sail_rig.text_2": "两个桅杆顶点连成帆桁：布面挂在这条线上，收帆时也卷回这条线。",
-  "sailworks.ponder.sail_rig.text_3": "帆面轮廓由支点和桅杆顶点一起围成：合计三个点就够了——两个桅杆顶点加一个支点也能构成一面三角形的帆。",
+  "sailworks.ponder.sail_rig.text_1": "两个桅杆顶点连成帆桁：布面挂在这条线上，收帆时也卷回这条线。",
+  "sailworks.ponder.sail_rig.text_2": "帆面轮廓由支点和桅杆顶点一起围成：合计三个点就够了——两个桅杆顶点加一个支点也能构成一面三角形的帆。",
+  "sailworks.ponder.sail_rig.text_3": "风帆控制器是整面帆的状态中心。转轴两端接入动力，转速决定收放快慢。",
   "sailworks.ponder.sail_furl.header": "收放、推力与应力",
   "sailworks.ponder.sail_furl.text_1": "风帆控制器的转轴两端都可以接入旋转。转速越大，收放越快。",
   "sailworks.ponder.sail_furl.text_2": "一个转向把帆卷回帆桁，另一个转向把它张起；不转时帆停在当前位置。",
@@ -95,5 +95,6 @@
   "sailworks.ponder.sail_cloth.text_2": "布料是轮廓面积的百分比：100% 刚好绷平，布料越多鼓包越深、帆边越外鼓。",
   "sailworks.ponder.sail_cloth.text_3": "厚度是两层布面各自离中线平面的距离，单位是格。",
   "sailworks.ponder.sail_cloth.text_4": "拿任意染料右键可以给帆布重新上色。",
-  "sailworks.ponder.sail_cloth.text_5": "拿旗帜右键会把底色和最多 16 层花纹印到帆上，旗帜不会被消耗。"
+  "sailworks.ponder.sail_cloth.text_5": "拿旗帜右键会把底色和最多 16 层花纹印到帆上，旗帜不会被消耗。",
+  "sailworks.ponder.sail_cloth.text_6": "花纹是按帆面轮廓映射的：上边跟随帆桁、两侧跟随帆边，所以边框花纹会正好落在帆布边缘，而不是被裁掉。"
 }

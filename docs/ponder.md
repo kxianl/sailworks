@@ -73,17 +73,21 @@ Ponder 在模组加载完成时把所有登记的 storyboard 编译成场景，�
 帆架的一部分），所以绑定点不会把帆面顶出平面。桅杆本身是普通木板，位于帆面
 后方一格，不参与帆面绕行。
 
-## 动态演示（收放页与布面页）
+## 动态演示（搭帆页、收放页与布面页）
 
-- 收放页从船头用 `showIndependentSection(..., Direction.SOUTH)` 把两根
-  `create:shaft` 滑入，再用 Create 的
-  `new CreateSceneBuilder(scene).world().setKineticSpeed(...)` 把控制器和轴一起
-  转起来；`hideIndependentSection` + `setKineticSpeed(..., 0)` 演示断开。其他页
-  只显示 `z = 0..2`，不会出现这两根轴。
-- 布面页用 `setPreviewDyeColor` / `setPreviewBannerPatterns` 直接改控制器 BE 的
-  展示字段（不调用会发包的 `setDyeColor` / `setBannerPatterns`）：右键红染料后
-  帆变红，右键蓝旗帜后帆变蓝并叠加一个白色十字花纹。
-- 视角：四个场景统一 `rotateCameraY(-90)`、`scaleSceneView(0.8)`；方向反了改
+- **搭帆页分两段**：先显示船、桅杆和四个绑定点（`Selection.substract(controller)`），
+  此时帆布不出现；最后再显示控制器，帆布随控制器一起出现。文案顺序也相应变成
+  “桅杆顶点 → 支点 → 控制器 → 绑定”，`sail_rig.text_1..3` 的值已按这个顺序调整。
+- **收放页只在帆实际移动时显示传动轴**：每次移动用
+  `showIndependentSection(..., Direction.SOUTH)` 滑入两根 `create:shaft`，用
+  `new CreateSceneBuilder(scene).world().setKineticSpeed(...)` 设定转速；移动结束
+  立即 `setKineticSpeed(..., 0)` + `hideIndependentSection(...)`。第一次是
+  **快收**（`+64`，20 tick 从 1 收到 0），第二次是**慢张**（`-16`，80 tick 从
+  0 张到 1），所以方向和速度的差别都能直接看出来。其他页不显示这两根轴。
+- **布面页分三段**：布料/厚度 → 染料 → 旗帜与花纹对齐。右键红染料后帆变红；
+  蓝旗帜先给一个白色十字，再用 `BannerPatterns.BORDER` 换成白色边框，配
+  `text_6` 说明花纹按帆面轮廓映射（上边随帆桁、两侧随帆边）。
+- 视角：四个场景统一 `rotateCameraY(-90)`、`scaleSceneView(0.65)`；方向反了改
   `VIEW_YAW` 的符号，觉得太远/太近改 `VIEW_SCALE`。
 
 甲板只是**静态布景**。Ponder 渲染的是一个虚拟静态世界，没有服务端、没有物理

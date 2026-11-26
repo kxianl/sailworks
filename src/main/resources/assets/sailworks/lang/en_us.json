@@ -75,9 +75,9 @@
   "sailworks.ponder.tag.sails": "Sails",
   "sailworks.ponder.tag.sails.description": "Rigging a sail, binding it to a controller, and finishing the canvas.",
   "sailworks.ponder.sail_rig.header": "Building a Sail",
-  "sailworks.ponder.sail_rig.text_1": "The Sail Controller owns the rig. Kinetic input on either end of its shaft decides how fast the canvas furls.",
-  "sailworks.ponder.sail_rig.text_2": "Two Mast Heads form the yard: the line the canvas hangs from and furls back onto.",
-  "sailworks.ponder.sail_rig.text_3": "Anchors and mast heads together outline the canvas: three points in total are enough, so two mast heads and one anchor already make a sail.",
+  "sailworks.ponder.sail_rig.text_1": "Two Mast Heads form the yard: the line the canvas hangs from and furls back onto.",
+  "sailworks.ponder.sail_rig.text_2": "Anchors and mast heads together outline the canvas: three points in total are enough, so two mast heads and one anchor already make a sail.",
+  "sailworks.ponder.sail_rig.text_3": "The Sail Controller owns the rig. Kinetic input on either end of its shaft decides how fast the canvas furls.",
   "sailworks.ponder.sail_furl.header": "Furling, Thrust and Stress",
   "sailworks.ponder.sail_furl.text_1": "The controller takes rotation on either end of its shaft. The faster it turns, the faster the canvas moves.",
   "sailworks.ponder.sail_furl.text_2": "One direction furls the sail onto the yard, the other spreads it. With no rotation it holds where it is.",
@@ -95,5 +95,6 @@
   "sailworks.ponder.sail_cloth.text_2": "Cloth is a percentage of the outline: 100% is taut, and more fabric makes the sail belly deeper and bow at its edges.",
   "sailworks.ponder.sail_cloth.text_3": "Thickness is the distance from the centre plane to each of the two canvas layers, in blocks.",
   "sailworks.ponder.sail_cloth.text_4": "Right-click with any dye to recolour the canvas.",
-  "sailworks.ponder.sail_cloth.text_5": "A banner stamps its base colour and up to sixteen pattern layers onto the sail. The banner is not consumed."
+  "sailworks.ponder.sail_cloth.text_5": "A banner stamps its base colour and up to sixteen pattern layers onto the sail. The banner is not consumed.",
+  "sailworks.ponder.sail_cloth.text_6": "The pattern is mapped to the sail's outline: its top follows the yard and its sides follow the leeches, so a border lands exactly on the canvas edges instead of being cropped."
 }

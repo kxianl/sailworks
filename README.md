@@ -599,10 +599,12 @@ NeoForge **不会自动**给模组配好配置界面：必须注册一个
   位置且受边长封顶、角点不动、变形后仍是自身轮廓的三角剖分。
 - M26 思索场景细化：改为 `5 × 9 × 5` 的 5×5 舢板，船尾木板桅杆加高到两根
   横桅（`y=7`/`y=3`），四个绑定点外移到朝控制器一侧的 `z=1`，帆面在桅杆前方；
-  四个场景统一 `rotateCameraY(-90)` 并 `scaleSceneView(0.8)` 拉远。收放页从
-  船头凭空滑入两根 Create 传动轴，用 `setKineticSpeed` 旋转控制器和轴来演示
-  动力通入/断开；布面页在右键染料/旗帜后通过新增的 `setPreviewDyeColor` /
-  `setPreviewBannerPatterns` 实时显示颜色和花纹（预览 setter 不发包）。
+  四个场景统一 `rotateCameraY(-90)` 并 `scaleSceneView(0.65)` 拉远。搭帆页分段
+  显示桅杆/支点和控制器（控制器最后出现，帆布随之出现）；收放页**只在帆移动
+  时**滑入两根 Create 传动轴，快收 `+64`（20 tick）与慢张 `-16`（80 tick）演示
+  方向和速度对收放的影响，移动结束立即停转、移走轴；布面页通过新增的
+  `setPreviewDyeColor` / `setPreviewBannerPatterns` 实时显示染料、十字花纹和
+  边框花纹，并用 `text_6` 说明花纹按帆面轮廓对齐（预览 setter 不发包）。
 
 ### 尚未在游戏内验证的假设
 
