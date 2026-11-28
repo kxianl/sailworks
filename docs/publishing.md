@@ -146,8 +146,9 @@ logoFile="sailworks_logo.png"
 3. 填写：
    - Name：`Sailworks`（或 `Sailworks — Sails for Create: Aeronautics`）；
    - Summary：`Multi-anchor, kinetically furled sails for Create: Aeronautics.`
-   - Description：从 README 压缩成英文，包含 Features、Dependencies、Usage、
-     Config、Ponder、Known limitations；附截图；
+   - Description：直接粘贴 `docs/store-description.md`（英文在前，中文在后）。
+     该文件只用加粗和列表，CurseForge 与 MC百科的编辑器都能正确显示；改玩法
+     数值时同步更新它，尤其是依赖版本、配置项和“说明”三条；
    - Avatar：`art/sailworks_icon_512.png`；
    - Banner：`art/sailworks_cover_1280x720.png`；
    - License：**MIT**；
