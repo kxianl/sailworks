@@ -57,14 +57,16 @@ build/libs/sailworks-0.1.0.jar
 
 | 用途 | 文件 | 尺寸 |
 | --- | --- | --- |
-| 项目图标 / 缩略图 | `art/sailworks_icon_512.png` | 512×512，透明圆徽章 |
+| 项目图标 / 缩略图 | `art/sailworks_icon_512.png` | 512×512，蓝图网格方图（不透明） |
 | Mods 列表 `logoFile` | `art/sailworks_icon_256.png` | 256×256 |
 | 项目横幅 / 封面 | `art/sailworks_cover_1280x720.png` | 1280×720 |
 | 画廊 | 游戏内 F2 截图 | 1920×1080 或原始分辨率 |
 
-图标风格参考 Create 附属常用的圆徽章：蓝色径向底、金属边、一个 3D 物件，
-**不要**把 Create 官方 logo 放进项目图标/主图。图标由
-`scripts/gen_thumbnail.py` 生成，封面由 `scripts/gen_cover.py` 生成。
+图标的风格是**蓝图图纸**：深蓝网格纸底、制图边框、四边刻度，一个物件居中，
+不放文字（项目名由商店页面显示）。网格是主角，所以三个尺寸各自原生绘制，不要
+把 1024 缩成 512/256 交付。图标不透明，上传前确认没有残留的透明外圈。
+**不要**把 Create 官方 logo 放进项目图标/主图。图标由 `scripts/gen_thumbnail.py`
+生成，封面由 `scripts/gen_cover.py` 生成（封面复用同一张蓝图板）。
 
 ### 0.4 AI 使用披露
 

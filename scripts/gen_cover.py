@@ -1,9 +1,10 @@
-"""Compose the 1280x720 project cover from the medallion icon and wordmark.
+"""Compose the 1280x720 project cover from the blueprint icon and wordmark.
 
 The reference Create addon pages keep their covers simple: a dark
 backdrop, the project name, and one rendered object. This script keeps
-that shape: wordmark + subtitle on the left, the round medallion on the
-right, no grid or technical clutter.
+that shape: wordmark + subtitle on the left, the blueprint plate on the
+right, and only a very faint grid in the backdrop so the cover reads as
+the same paper as the icon.
 
 Usage:
     python scripts/gen_cover.py
@@ -54,7 +55,7 @@ def _spaced(draw, xy, text, font, fill, spacing=3):
 
 
 def _background() -> Image.Image:
-    # Vertical gradient plus a soft light pool behind the medallion.
+    # Vertical gradient plus a soft light pool behind the plate.
     img = Image.new("RGBA", (W, H), NAVY + (255,))
     d = ImageDraw.Draw(img)
     for y in range(H):
@@ -68,7 +69,18 @@ def _background() -> Image.Image:
     glow = glow.filter(ImageFilter.GaussianBlur(160))
     pool = Image.new("RGBA", (W, H), (72, 152, 190, 0))
     pool.putalpha(glow.point(lambda v: int(v * 0.35)))
-    return Image.alpha_composite(img, pool)
+    img = Image.alpha_composite(img, pool)
+
+    # Very faint blueprint grid so the cover shares the icon's paper.
+    # Kept below the noise floor on purpose; it should read as texture,
+    # not as a second focal element.
+    grid = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(grid)
+    for gx in range(0, W + 1, 40):
+        gd.line([(gx, 0), (gx, H)], fill=(74, 154, 194, 26 if gx % 160 == 0 else 13), width=1)
+    for gy in range(0, H + 1, 40):
+        gd.line([(0, gy), (W, gy)], fill=(74, 154, 194, 26 if gy % 160 == 0 else 13), width=1)
+    return Image.alpha_composite(img, grid)
 
 
 def _place_wordmark(layer: Image.Image) -> None:
@@ -108,23 +120,23 @@ def _place_wordmark(layer: Image.Image) -> None:
 
 
 def _place_icon(layer: Image.Image) -> None:
+    # The icon is an opaque square blueprint plate, not a cut-out medallion,
+    # so it is mounted like a specimen sheet: cast shadow, thin steel edge.
     icon = Image.open(ICON).convert("RGBA")
     size = 470
     icon = icon.resize((size, size), Image.LANCZOS)
-    x, y = 760, 140
+    x, y = 745, 125
 
-    alpha = icon.getchannel("A")
-    shadow = Image.new("RGBA", icon.size, (0, 0, 0, 0))
-    shadow.putalpha(alpha.point(lambda v: int(v * 0.65)))
-    shadow = shadow.filter(ImageFilter.GaussianBlur(28))
-    layer.alpha_composite(shadow, (x, y + 24))
-
-    glow = Image.new("RGBA", icon.size, CYAN + (0,))
-    glow.putalpha(alpha.point(lambda v: int(v * 0.22)))
-    glow = glow.filter(ImageFilter.GaussianBlur(38))
-    layer.alpha_composite(glow, (x, y))
+    shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).rectangle((0, 0, size - 1, size - 1), fill=(0, 0, 0, 130))
+    shadow = shadow.filter(ImageFilter.GaussianBlur(34))
+    layer.alpha_composite(shadow, (x + 4, y + 12))
 
     layer.alpha_composite(icon, (x, y))
+
+    d = ImageDraw.Draw(layer)
+    d.rectangle((x - 2, y - 2, x + size + 1, y + size + 1),
+                outline=(150, 195, 215, 90), width=1)
 
 
 def _finish(img: Image.Image) -> Image.Image:

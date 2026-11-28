@@ -71,9 +71,15 @@ Ponder，不需要任何第三方编辑器或前置模组。
 
 ### 项目图 / 图标
 
-`scripts/gen_thumbnail.py` 用 Pillow 生成 Create 附属常见的**圆形徽章**图标：
-蓝色径向底、金属边、单一物件在前，透明背景，尺寸 1024 / 512 / 256。默认前景
-是模组自己的**帆索链接器** 16×16 贴图，做了一点像素挤出和投影：
+`scripts/gen_thumbnail.py` 用 Pillow 生成**蓝图图纸**风格的图标：深蓝网格纸底、
+制图边框与四边刻度、单一物件居中。没有文字、没有示意图、没有标注——商店页面
+本来就会显示项目名，而 256 px 的列表缩略图上任何小字都会糊。
+
+网格是这张图的主角，所以 1024 / 512 / 256 三个尺寸都**原生绘制**，不是从 1024
+缩小：1 px 的网格线缩到 256 只剩四分之一像素，会直接消失。网格透明度也按尺寸
+调整（小尺寸更亮），这些是看效果标定的值，不是物理量。
+
+默认前景是模组自己的**帆索链接器** 16×16 贴图，做了一点像素挤出和投影：
 
 ```powershell
 python scripts/gen_thumbnail.py
@@ -82,12 +88,13 @@ python scripts/gen_thumbnail.py
 等 3D 帆架渲染准备好后，换 `--item` 即可，版式不变：
 
 ```powershell
-python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.58 --resample lanczos
+python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.5 --resample lanczos
 ```
 
-`art/sailworks_icon_256.png` 可以直接作为 `neoforge.mods.toml` 的 `logoFile`：
-复制成 `src/main/resources/sailworks_logo.png` 并加 `logoFile="sailworks_logo.png"`。
-图标里不放文字（商店页面本来就会显示项目名）。
+图标是**不透明正方形**（蓝图板没有“圆外透明区域”），放进 Mods 列表时看到的是
+整块蓝图纸。`art/sailworks_icon_256.png` 可以直接作为 `neoforge.mods.toml` 的
+`logoFile`：复制成 `src/main/resources/sailworks_logo.png` 并加
+`logoFile="sailworks_logo.png"`。
 
 项目封面（1280×720）用：
 
@@ -95,9 +102,11 @@ python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.58 --resampl
 python scripts/gen_cover.py
 ```
 
-输出 `art/sailworks_cover_1280x720.png`，版式是左侧 SAILWORKS 字标、右侧圆形
-徽章、深蓝渐变底。字标来自 `art/title_sailworks_word.png`，只保留了自制渲染里的
-**SAILWORKS** 部分；不要把 Create 官方 logo 放进本项目的商店主图/模组图标。
+输出 `art/sailworks_cover_1280x720.png`：左侧 SAILWORKS 字标，右侧是**同一张
+蓝图板**（带投影和细边，像一张钉在画面上的图纸），深蓝渐变底上压了一层极淡的
+同规格网格，和图标是一套。字标来自 `art/title_sailworks_word.png`，只保留了自制
+渲染里的 **SAILWORKS** 部分；不要把 Create 官方 logo 放进本项目的商店主图/模组
+图标。
 
 完整的发布流程（CurseForge → MC百科、依赖关系、审核、检查表）见
 [`docs/publishing.md`](docs/publishing.md)。
@@ -645,6 +654,11 @@ NeoForge **不会自动**给模组配好配置界面：必须注册一个
   UUID；控制器发现自己被 Sable 换到另一个子物理体时，清除旧的支点/桅杆绑定并
   同步客户端，不再用旧帆架继续产生推力。玩家需要在新物理体上重新绑定——
   “换体后要重绑”是 Sable 的几何事实，这里保证的是旧绑定不会留下幽灵推力。
+- M28 商店图换成**蓝图图纸**风格：项目图标从圆形徽章改成深蓝网格底 + 制图边框
+  与四边刻度 + 居中物件，1024/512/256 **各自原生绘制**（从 1024 下采样会让 1 px
+  网格线在 256 上消失），网格透明度按尺寸上调；封面右侧从圆形徽章改成同一张
+  蓝图板（投影 + 细边），底色压了一层极淡的同规格网格。网格/刻度的间距和透明度
+  都是看效果标定的值，没有物理含义。
 
 ### 尚未在游戏内验证的假设
 
