@@ -96,6 +96,26 @@ python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.5 --resample
 `logoFile`：复制成 `src/main/resources/sailworks_logo.png` 并加
 `logoFile="sailworks_logo.png"`。
 
+#### 背景（先做背景，主体待定）
+
+`scripts/gen_thumbnail_bg.py` 只画图标的**背景**，不画主体。结构照搬 Modrinth 上
+已发布 Create 附属的图标（Steam 'n' Rails、Connected、Big Cannons、Aeronautics、
+Deco、Crafts & Additions）：圆外透明的圆形盘、上亮下暗的蓝色渐变、3×3 的极低
+对比网格（宽而淡的亮带 + 细暗缝）、盘缘一圈暗边；没有边框、角标和文字。
+
+```powershell
+python scripts/gen_thumbnail_bg.py
+```
+
+输出 `art/thumbnail_bg_{1024,512,256}.png`。圆盘半径取画布的 `0.488`（实测
+Steam 'n' Rails 的 1080 上传版圆盘 527.5 px），纸色 `#6CB2E2 → #2C5C8C`，
+取自同一张参考图；网格密度、亮带宽度、透明度分别是 `GRID_CELLS` /
+`BAND_HALF_WIDTH` / `BAND_ALPHA`，都是看效果标定的值。渐变用 numpy 按坐标
+直接算，不用同心圆循环（后者在 1024 上是 O(半径³) 的像素量，会卡几十秒）。
+
+这套背景**还没有接进** `gen_thumbnail.py`：等主体（3D 帆架或现有物件）定下来再
+合并，现在 `art/sailworks_icon_*.png` 仍然是方形的蓝图板。
+
 项目封面（1280×720）用：
 
 ```powershell
@@ -659,6 +679,10 @@ NeoForge **不会自动**给模组配好配置界面：必须注册一个
   网格线在 256 上消失），网格透明度按尺寸上调；封面右侧从圆形徽章改成同一张
   蓝图板（投影 + 细边），底色压了一层极淡的同规格网格。网格/刻度的间距和透明度
   都是看效果标定的值，没有物理含义。
+- M29 按已发布附属的图标重做**背景**（只做背景，暂未接入主体）：圆形蓝色渐变盘
+  + 3×3 低对比网格（宽亮带 + 细暗缝）+ 盘缘暗边，圆外透明；1024/512/256 各自
+  原生渲染。盘半径、纸色、网格位置取自 Steam 'n' Rails（1080 上传版）和
+  Create: Connected（500 上传版）的实测像素，网格对比度压在 10 个亮度级以内。
 
 ### 尚未在游戏内验证的假设
 
