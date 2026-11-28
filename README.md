@@ -69,6 +69,26 @@ Ponder，不需要任何第三方编辑器或前置模组。
 改完布局重跑生成脚本，不要手改 NBT。`runs/client/mods/` 里不要再放 Ponderer
 的 jar——它不是运行依赖，留着只会让测试环境多一层不必要的变量。
 
+### 项目图 / 缩略图
+
+`scripts/gen_thumbnail.py` 用 Pillow 生成蓝图风格的商店缩略图（1024×1024 和
+512×512）。网格、帆架线稿、标注和标题栏都是程序画的，前景默认使用模组自己的
+**帆索链接器** 16×16 贴图：
+
+```powershell
+python scripts/gen_thumbnail.py
+```
+
+等 3D 帆架渲染准备好后，直接把 `--item` 换成透明底渲染图即可，版式不变：
+
+```powershell
+python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.45 `
+    --resample lanczos --label "SAILWORKS RIG  /  REV A" --subject "SAIL RIG"
+```
+
+标题字标来自 `art/title_sailworks_word.png`，只保留了自制渲染里的 **SAILWORKS**
+部分；不要把 Create 官方 logo 放进本项目的商店主图/模组图标。
+
 ### 无法访问 maven.neoforged.net 的网络
 
 ModDevGradle 需要从 `maven.neoforged.net` 拉取 NeoForge userdev 和 NeoForm

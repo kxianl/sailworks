@@ -22,6 +22,11 @@ Thumbs.db
 # Screenshots dropped in for bug reports
 *.png
 
+# Project art: the cleaned wordmark and generated store thumbnails are
+# source assets, so keep them; the original title render (which includes
+# the Create logo) stays ignored.
+!art/*.png
+
 # Third-party mods downloaded by hand for the dev client (Ponderer)
 ponderer-*.jar
 pondererlib-*.jar
