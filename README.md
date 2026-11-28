@@ -87,9 +87,20 @@ python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.58 --resampl
 
 `art/sailworks_icon_256.png` 可以直接作为 `neoforge.mods.toml` 的 `logoFile`：
 复制成 `src/main/resources/sailworks_logo.png` 并加 `logoFile="sailworks_logo.png"`。
-图标里不放文字（商店页面本来就会显示项目名）；需要横幅时再用
-`art/title_sailworks_word.png` 单独排版。字标只保留了自制渲染里的 **SAILWORKS**
-部分，不要把 Create 官方 logo 放进本项目的商店主图/模组图标。
+图标里不放文字（商店页面本来就会显示项目名）。
+
+项目封面（1280×720）用：
+
+```powershell
+python scripts/gen_cover.py
+```
+
+输出 `art/sailworks_cover_1280x720.png`，版式是左侧 SAILWORKS 字标、右侧圆形
+徽章、深蓝渐变底。字标来自 `art/title_sailworks_word.png`，只保留了自制渲染里的
+**SAILWORKS** 部分；不要把 Create 官方 logo 放进本项目的商店主图/模组图标。
+
+完整的发布流程（CurseForge → MC百科、依赖关系、审核、检查表）见
+[`docs/publishing.md`](docs/publishing.md)。
 
 ### 无法访问 maven.neoforged.net 的网络
 
