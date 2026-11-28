@@ -1,11 +1,113 @@
-# 更新日志
+# Changelog / 更新日志
 
-## 0.1.0（首个公开版本）
+<!--
+写作约定：每个版本先英文、后中文，两段必须同步修改。
+CurseForge 的文件更新日志是纯文本框，只保证 `**加粗**` 和 `-` 列表可用。
+所以版本号、语言分隔和分类名都用加粗或纯大写，不用 `#` 标题，也不放表格；
+粘贴时从版本号那一行开始，不要带文件顶部的 `# Changelog`。
+-->
 
-适用于 Minecraft 1.21.1、NeoForge 21.1.x、Create 6.0.10、Sable 2.0.x；
+**0.1.0 — first public release / 首个公开版本**
+
+Minecraft 1.21.1 · NeoForge 21.1.x · Create 6.0.10 · Sable 2.0.x.
+Installing Create: Aeronautics hooks the sails into its sub-level physics.
+
 安装 Create: Aeronautics 时会自动接入它的子世界物理。
 
-### 风帆
+ENGLISH
+
+**Sails**
+
+- The **Sail Controller** takes kinetic input: the magnitude of RPM sets the furling
+  speed, the direction sets spread or furl, and zero RPM holds the current amount.
+  Stress follows Create's native "impact × |RPM|".
+- The sail is not a texture but a triangle mesh generated from the convex hull of the
+  **anchors and mast heads**. It routes around solid blocks along its normal, sits flat
+  when taut, bellows deeper with more cloth, and bows its free edges outward. Three
+  points in total (anchors plus mast heads) already enclose a sail.
+- **Two mast heads** form the yard and set the sail's facing, the furling axis and the
+  top edge of the cloth; angled and vertical mounts both work. With no mast heads the
+  older behaviour, based on the controller's shaft, returns.
+- Thrust goes into Sable's `PROPULSION` force group and acts at the controller's block
+  centre. Bigger area and more spread mean more thrust and more stress.
+- The **Decorative Sail Controller** needs no power and produces no thrust or stress;
+  the sail stays fully spread for display. With no bound mast heads it draws no yard,
+  because that spar is not in the world.
+- The **furled bundle** now scales with sail area, cloth thickness and cloth amount
+  (large, thick or slack sails furl fatter), capped at a radius that still looks like
+  a sail rather than a barrel.
+- The sail renders at the chunk view distance, so it no longer disappears before the
+  terrain. Distant sails drop mesh detail, patterns stop beyond 64 blocks, and scenes
+  with many sails hold a much better frame rate.
+- With back-face culling, the plain sail is significantly faster under shaders (the
+  shadow pass no longer shades two layers and their backs); facing arrows only draw
+  within 24 blocks.
+- Free edges now sag under **gravity**: a horizontal foot shows a visible curve, a
+  vertical leech is unaffected, and a taut sail (100% cloth) does not sag. Anchor
+  positions never move.
+- Fixed how gravity sag and edge bow behave when they hit a block **in the sail plane**:
+  the edge stops at the first obstacle, rests on the deck, and no longer passes into
+  the block or gets routed into a flipped sheet.
+- Fixed the **dents and folds at high cloth**: gravity now keeps only its outward
+  component, so slanted leeches no longer fold into the sail, the outline stays convex
+  and the fan mesh cannot self-intersect. Edge response to cloth is more consistent too.
+- Fixed **dents and flips pressed out by blocks at high cloth**: routing no longer
+  pushes vertices through to the other side of the sail (which left a dent on one face
+  and a spike on the other); the cloth is pressed onto the block instead, and flattened
+  patches fade into a shallow dent instead of a one-cell step.
+- Fixed **sails that stayed invisible but still pushed after a physics bearing
+  cancelled or split the sub-level**: the controller detects that Sable moved it to
+  another sub-level, clears the old anchor and mast bindings and syncs the client, so
+  the old rig cannot keep producing thrust. Re-bind on the new body.
+- Fixed sail edges **staying pinned after the cloth was increased** next to a block:
+  the in-plane clamp now tests the cloth's actual out-of-plane position, so an edge
+  that clears the block releases the clamp and follows the cloth again.
+- New client option **edge billow** (default on): the free edge between two anchors
+  leaves the sail plane and bows toward the force; with it off the edge only bows
+  in-plane. Purely visual — it changes neither billow depth, thrust nor stress.
+
+**Usage**
+
+- **Sail Linker**: right-click anchors, right-click the two mast heads, then
+  right-click the controller to commit; sneak-right-click the controller to clear.
+  Skipped anchors are reported by reason (not this controller's anchor / already bound /
+  out of range / over the maximum sail area / over the anchor limit).
+- Right-click the controller empty-handed to open the **cloth screen**: cloth
+  (100% = taut) and thickness.
+- Right-click with a **dye** to colour the sail. Right-click with a **banner** to stamp
+  its base colour and patterns (up to 16 layers, the banner is not consumed); a plain
+  banner clears the patterns.
+- Wear **Engineer's Goggles** to read spread, anchor count, area, size, mast, cloth and
+  thickness.
+- Holding the controller or the Sail Linker and pressing `W` opens **Ponder**: five
+  scenes on building the rig, furling and thrust, cloth and thickness, dye and banners,
+  and binding with the linker. The rig scene reveals the mast and anchors first and the
+  controller last; the furling scene slides two shafts in from the bow **only while the
+  sail is moving**, with a fast furl (+64) and a slow spread (−16); the cloth page is
+  split into two storyboards, one for cloth and thickness, one for dye, cross and
+  border patterns aligning with the outline. The cloth scene follows explain → pause →
+  point at the sail and show the value → pause → change it and show the new value,
+  taking cloth from 1.0 (100％) to 1.8 (180％) and thickness from 0.025 to 0.08. The
+  camera is rotated clockwise and pulled back.
+
+**Config**
+
+- Server `config/sailworks-server.toml`: furling speed, thrust, stress, anchor limit,
+  bind distance, maximum sail area and other gameplay values.
+- Client `config/sailworks-client.toml`: facing arrows, cloth texture density, mesh
+  detail, edge-bow ratios, pattern offset and other purely visual settings.
+- Both files can be edited in-game under `Mods → Sailworks → Config`.
+
+**Known limitations**
+
+- The cloth is a convex hull: a concave anchor outline is filled in.
+- Removing a bound anchor takes up to about a second to leave the binding.
+- Dedicated servers and multiplayer are handled in code but have not had long
+  multiplayer stress testing.
+
+中文
+
+**风帆**
 
 - **风帆控制器**吃动能：转速绝对值决定收放速度，转向决定张起还是收起，
   零转速保持当前张起度。应力按 Create 原生的「影响 × |转速|」计算。
@@ -43,7 +145,7 @@
   朝受力方向弯出去；关掉后帆边只在平面内弯。纯外观，不改变鼓包深度，也不影响
   推力和应力。
 
-### 操作
+**操作**
 
 - **帆索链接器**：右键支点选择，右键两个桅杆顶点，再右键控制器提交；
   潜行右键控制器清空绑定。跳过的支点会按原因分别报数（不是本控制器的支点 /
@@ -60,7 +162,7 @@
   指向帆面显示当前值 → 停顿 → 修改并显示新值”的节奏，布料 1.0（100％）→ 1.8
   （180％），厚度 0.025 → 0.08。视角统一顺时针旋转并拉远。
 
-### 配置
+**配置**
 
 - 服务端 `config/sailworks-server.toml`：收放速度、推力、应力、支点上限、
   绑定距离、最大帆面积等玩法数值。
@@ -68,7 +170,7 @@
   帆边外弯比例、花纹离面距离等纯视觉项。
 - 两个文件都可以在游戏内 `模组 → Sailworks → 配置` 里直接修改。
 
-### 已知限制
+**已知限制**
 
 - 帆面是凸包：支点围成凹形轮廓时，凹口会被填平。
 - 拆掉已绑定的支点后，最多约 1 秒才会从绑定中移除。
