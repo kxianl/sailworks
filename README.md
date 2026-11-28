@@ -3,6 +3,7 @@
 一个《机械动力：航空学》（Create: Aeronautics）附属模组，加入**由应力驱动的多方块风帆**。
 
 中文名：**风帆工艺**（英文名与 modid 始终是 `sailworks`）。
+源码与问题反馈：<https://github.com/kxianl/sailworks>。
 
 一面帆由三个方块组成：**风帆控制器**（唯一持有状态、唯一接入动力的方块）、
 **桅杆顶点**（帆的悬挂点，即收放基准）和**风帆支点**（决定帆面轮廓）。
@@ -94,9 +95,9 @@ python scripts/gen_thumbnail.py --item art/rig_render.png --scale 0.5 --resample
 ```
 
 图标是**不透明正方形**（蓝图板没有“圆外透明区域”），放进 Mods 列表时看到的是
-整块蓝图纸。`art/sailworks_icon_256.png` 可以直接作为 `neoforge.mods.toml` 的
-`logoFile`：复制成 `src/main/resources/sailworks_logo.png` 并加
-`logoFile="sailworks_logo.png"`。
+整块蓝图纸。`art/sailworks_icon_256.png` 已经复制成
+`src/main/resources/sailworks_logo.png`，并在 `neoforge.mods.toml` 里用
+`logoFile="sailworks_logo.png"` 指向它；换图标时两个文件一起换。
 
 #### 背景（先做背景，主体待定）
 

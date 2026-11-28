@@ -28,6 +28,8 @@ Thumbs.db
 # source assets, so keep them; the original title render (which includes
 # the Create logo) stays ignored.
 !art/*.png
+# The mod-list logo is a shipped resource, not a screenshot.
+!src/main/resources/sailworks_logo.png
 
 # Third-party mods downloaded by hand for the dev client (Ponderer)
 ponderer-*.jar

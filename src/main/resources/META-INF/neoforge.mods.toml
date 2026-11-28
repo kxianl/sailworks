@@ -8,6 +8,9 @@ version="${mod_version}"
 displayName="${mod_name}"
 authors="${mod_authors}"
 description='''${mod_description}'''
+displayURL="https://github.com/kxianl/sailworks"
+issueTrackerURL="https://github.com/kxianl/sailworks/issues"
+logoFile="sailworks_logo.png"
 
 [[dependencies.${mod_id}]]
 modId="neoforge"

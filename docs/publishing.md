@@ -107,7 +107,7 @@ build/libs/sailworks-0.1.0.jar
 
 ```powershell
 cd E:\document\sailworks
-git remote add origin https://github.com/<用户名>/sailworks.git
+git remote add origin https://github.com/kxianl/sailworks.git
 git push -u origin main
 git tag -a v0.1.0 -m "Sailworks 0.1.0"
 git push origin v0.1.0
@@ -123,16 +123,18 @@ git push origin v0.1.0
   `art/title_sailworks_word.png` 的 SAILWORKS 部分）；
 - `art/*.png` 已被 `.gitignore` 的例外保留，图标/封面会进仓库。
 
-如果之后要填 `neoforge.mods.toml`：
+这三行已经写进 `neoforge.mods.toml`，`logoFile` 对应的 PNG 是
+`src/main/resources/sailworks_logo.png`（由 `art/sailworks_icon_256.png` 复制而来）：
 
 ```toml
-displayURL="https://github.com/<用户名>/sailworks"
-issueTrackerURL="https://github.com/<用户名>/sailworks/issues"
+displayURL="https://github.com/kxianl/sailworks"
+issueTrackerURL="https://github.com/kxianl/sailworks/issues"
 logoFile="sailworks_logo.png"
 ```
 
-`logoFile` 对应的 PNG 放在 `src/main/resources/sailworks_logo.png`；重新构建。
-如果 0.1.0 还没上传 CurseForge，就用这个构建；已经上传则发 0.1.1。
+元数据改动只影响 jar 内的 `neoforge.mods.toml`，需要重新构建一次。0.1.0 还没
+上传 CurseForge，直接用这个构建即可；已经上传过的话发 0.1.1，不要替换已审核的
+文件。
 
 ---
 
