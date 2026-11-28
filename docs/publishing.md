@@ -187,9 +187,9 @@ MC百科是 wiki，不是下载站；条目通过后主要提供资料和**跳�
 下载**。
 
 1. 登录 MC百科；新账号可能需要先获得编辑权限。
-2. 搜索 `Sailworks` / `帆工`，确认没有重复条目。
+2. 搜索 `Sailworks` / `风帆工艺`，确认没有重复条目。
 3. 创建 **模组** 条目，填写：
-   - 中文名 / 英文名：`帆工` / `Sailworks`（或英文名 + 中文别名）；
+   - 中文名 / 英文名：`风帆工艺` / `Sailworks`（或英文名 + 中文别名）；
    - 作者、许可证（MIT）、支持版本（1.21.1）、加载器（NeoForge）；
    - 前置：Create、Sable、Simulated；可选：Create: Aeronautics；
    - 官方链接：**CurseForge 项目 URL**，有 GitHub 一起加；

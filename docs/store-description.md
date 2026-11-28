@@ -117,7 +117,7 @@ testing.
 
 ---
 
-SAILWORKS（帆工）
+SAILWORKS（风帆工艺）
 
 为《机械动力：航空学》加入可收放的多支点风帆。
 

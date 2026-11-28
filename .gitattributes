@@ -1,0 +1,14 @@
+# Line endings: the project is developed on Windows, GitHub stores LF.
+# Without this, every commit warns "LF will be replaced by CRLF" and the
+# working tree keeps flipping. Text is normalised to LF in the repository
+# and checked out according to each machine's core.autocrlf.
+* text=auto
+
+# Binary assets must never be normalised.
+*.jar binary
+*.png binary
+*.nbt binary
+*.ogg binary
+
+# Shell scripts must keep LF even on Windows checkouts.
+*.sh text eol=lf

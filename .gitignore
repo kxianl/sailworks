@@ -10,6 +10,8 @@ out/
 
 # Dev run directories (worlds, logs, mods)
 runs/
+# Gradle/IDE can also drop a logs/ folder in the project root
+logs/
 
 # Binaries fetched by scripts/fetch-deps.sh
 libs/mods/
